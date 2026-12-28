@@ -390,6 +390,7 @@ img.photoprev{max-width:100%;border-radius:12px;margin-top:8px}
       <label>URL endpoint</label><input id="syncUrl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
       <label>Token</label><input id="syncToken" type="password" placeholder="Token" autocomplete="off">
       <div id="syncInfo" class="smalltxt" style="margin:8px 0"></div>
+      <div id="lastEditedInfo" class="smalltxt" style="margin:8px 0"></div>
       <div class="row">
         <button id="btnSyncSave">Simpan &amp; Sinkron</button>
         <button class="secondary" id="btnSyncTest">Uji Koneksi</button>
@@ -3593,6 +3594,15 @@ function renderSync() {
   $('syncUrl').value = state.settings.syncUrl || '';
   $('syncToken').value = state.settings.syncToken || '';
   $('syncInfo').innerHTML = syncInfoHtml();
+  renderLastEdited();
+}
+function renderLastEdited() {
+  var el = $('lastEditedInfo');
+  if (!el) return;
+  var p = P();
+  var who = p && p.lastEditedBy ? p.lastEditedBy : '—';
+  var when = p && p.updatedAt ? new Date(p.updatedAt).toLocaleString('id-ID') : '—';
+  el.textContent = 'Terakhir diubah: ' + who + ' • ' + when;
 }
 function syncFetch(method, body) {
   var url = state.settings.syncUrl.trim();

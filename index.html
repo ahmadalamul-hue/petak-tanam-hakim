@@ -706,7 +706,7 @@ function logBackup_(date, editor, data, url) {
       <div class="row" style="margin-top:8px">
         <button class="secondary" id="btnClearPhotos">Hapus Foto Titik</button>
       </div>
-      <div class="smalltxt" style="margin-top:10px">Petak Tanam Hakim v1.0.12</div>
+      <div class="smalltxt" style="margin-top:10px">Petak Tanam Hakim v1.0.13</div>
     </div>
   </section>
 </main>
@@ -745,7 +745,7 @@ function logBackup_(date, editor, data, url) {
     return { right: [1, 2, 3, 4, 5], down: [1, 2, 1], mode: 'parity',
              parity: { even: 'bete-bete', odd: 'sengon' }, perNumber: {} };
   }
-  function emptyCell() { return { id: uid('titik'), s: null, a: null, st: 'kosong', lk: false, mn: false, note: '', photo: '' }; }
+  function emptyCell() { return { id: uid('titik'), s: null, a: null, st: 'kosong', lk: false, mn: false, zn: false, note: '', photo: '' }; }
 
   function makeProject(opts) {
     opts = opts || {};
@@ -808,6 +808,7 @@ function logBackup_(date, editor, data, url) {
   function setActual(p, r, c, actualId, when) {
     var cell = p.cells[idx(p, r, c)];
     var before = cellBefore(cell);
+    cell.zn = false;
     cell.a = actualId || null;
     cell.s = expectedSpecies(p, r, c); cell.mn = false;
     if (!cell.a) {
@@ -826,12 +827,15 @@ function logBackup_(date, editor, data, url) {
   /* Status manual: belum/mati/kosong/luar tidak ditimpa pemeriksaan otomatis.
      belum/kosong/luar membersihkan jenis aktual; mati mempertahankannya
      (pohonnya sempat tertanam) sampai jenis aktual diubah. */
-  function setManualStatus(p, r, c, status, actualId, when) {
+  function setManualStatus(p, r, c, status, actualId, when, zona) {
     var cell = p.cells[idx(p, r, c)];
     if (status === 'sudah' || status === 'salah')
       return markPlanted(p, r, c, actualId || cell.a, when);
     var before = cellBefore(cell);
     cell.st = status;
+    /* Zona terlarang: status tetap 'luar' (hitungan/sinkron tidak berubah)
+       dengan penanda zn, supaya visualnya beda dari luar area biasa. */
+    cell.zn = (status === 'luar' && !!zona);
     if (status === 'belum' || status === 'kosong' || status === 'luar') cell.a = null;
     cell.s = expectedSpecies(p, r, c); cell.mn = false;
     if (status === 'mati') cell.a = actualId || cell.a || cell.s;
@@ -922,21 +926,26 @@ function logBackup_(date, editor, data, url) {
   }
 
   function counts(p) {
-    var by = {}, total = 0, active = 0, planted = 0, dead = 0, wrong = 0, empty = 0, outside = 0;
+    var by = {}, total = 0, active = 0, planted = 0, dead = 0, wrong = 0, empty = 0, outside = 0, zona = 0, belum = 0;
     p.species.forEach(function (s) { by[s.id] = 0; });
     for (var r = 0; r < p.rows; r++) for (var c = 0; c < p.cols; c++) {
       var cell = p.cells[idx(p, r, c)];
       total++;
-      if (cell.st === 'luar') { outside++; continue; }
+      /* Meteran pengerjaan: zona terlarang MASUK hitungan titik tanam /
+         luas efektif, luar zona TIDAK. Zona tidak menambah kebutuhan
+         bibit per jenis dan tidak dihitung belum ditanam. */
+      if (cell.st === 'luar' && !cell.zn) { outside++; continue; }
       if (cell.st === 'kosong') { empty++; continue; }
       active++;
+      if (cell.st === 'luar') { zona++; continue; }
       var expected = formulaSpecies(p, r, c);
       if (expected) by[expected] = (by[expected] || 0) + 1;
+      if (cell.st === 'belum') belum++;
       if (cell.st === 'sudah') planted++;
       if (cell.st === 'mati') dead++;
       if (cell.st === 'salah') wrong++;
     }
-    return { bySpecies: by, total: total, active: active, planted: planted, dead: dead, wrong: wrong, empty: empty, outside: outside };
+    return { bySpecies: by, total: total, active: active, planted: planted, dead: dead, wrong: wrong, empty: empty, outside: outside, zona: zona, belum: belum };
   }
 
   function stats(p) {
@@ -1039,7 +1048,7 @@ function logBackup_(date, editor, data, url) {
   }
   function recordChange(p, r, c, before, when, source) {
     var cell = p.cells[idx(p, r, c)];
-    if (before.st === cell.st && (before.a || null) === (cell.a || null)) return;
+    if (before.st === cell.st && (before.a || null) === (cell.a || null) && !!before.zn === !!cell.zn) return;
     ensureCellIds(p);
     if (!p.daily || !p.daily.cells) {
       /* Belum ada baseline: keadaan sebelum perubahan ini jadi baseline. */
@@ -1054,9 +1063,10 @@ function logBackup_(date, editor, data, url) {
     var t = when ? new Date(when).toISOString() : new Date().toISOString();
     p.history.push({ t: t, d: dateKey(t), id: cell.id, r: r, c: c,
       fs: before.st, fa: before.a || null, ts: cell.st, ta: cell.a || null,
+      fz: before.zn ? 1 : 0, tz: cell.zn ? 1 : 0,
       exp: formulaSpecies(p, r, c), src: source || '' });
   }
-  function cellBefore(cell) { return { st: cell.st, a: cell.a || null }; }
+  function cellBefore(cell) { return { st: cell.st, a: cell.a || null, zn: !!cell.zn }; }
   /* Keadaan titik pada akhir tanggal tertentu (inclusive) atau sebelum
      tanggal itu (exclusive), direkonstruksi dari baseline + riwayat. */
   function dailyState(p, dateStr, inclusive) {
@@ -1160,7 +1170,7 @@ function logBackup_(date, editor, data, url) {
     return {
       startDate: startDate, workDays: dates.length,
       planted: c.planted + c.wrong, correct: c.planted, wrong: c.wrong, dead: c.dead,
-      belum: Math.max(0, c.active - c.planted - c.wrong - c.dead),
+      belum: c.belum, zona: c.zona,
       totalActive: c.active, empty: c.empty, outside: c.outside,
       progressPct: c.active ? Math.round(c.planted / c.active * 1000) / 10 : 0,
       avgCorrectPerDay: dates.length ? Math.round(c.planted / dates.length * 10) / 10 : 0,
@@ -1385,7 +1395,7 @@ function logBackup_(date, editor, data, url) {
         expected_species_id: formulaSpecies(p, r, c), actual_species_id: cell.a || null,
         status: cell.st === 'belum' ? 'belum-ditanam' : cell.st === 'sudah' ? 'sudah-ditanam'
               : cell.st === 'mati' ? 'mati-sulam' : cell.st === 'salah' ? 'salah-tanam'
-              : cell.st === 'luar' ? 'luar-area' : 'kosong',
+              : cell.st === 'luar' ? (cell.zn ? 'zona-terlarang' : 'luar-area') : 'kosong',
         locked: !!cell.lk, note: cell.note || '',
         lat: ll ? +ll.lat.toFixed(7) : null, lon: ll ? +ll.lon.toFixed(7) : null
       });
@@ -1413,6 +1423,7 @@ function logBackup_(date, editor, data, url) {
         history: (p.history || []).map(function (e) {
           return { t: e.t, date: e.d, cell_id: e.id, row: e.r + 1, col: e.c + 1,
                    from_status: e.fs, from_actual: e.fa, to_status: e.ts, to_actual: e.ta,
+                   from_zona: !!e.fz, to_zona: !!e.tz,
                    expected_species_id: e.exp, first_day: !!e.fd, source: e.src || '' };
         })
       }
@@ -1447,7 +1458,7 @@ function logBackup_(date, editor, data, url) {
                     perNumber: f.per_number || {} };
     }
     var statusMap = { 'belum-ditanam': 'belum', 'sudah-ditanam': 'sudah', 'mati-sulam': 'mati',
-                      'salah-tanam': 'salah', 'luar-area': 'luar', 'kosong': 'kosong', 'belum': 'belum',
+                      'salah-tanam': 'salah', 'luar-area': 'luar', 'zona-terlarang': 'luar', 'kosong': 'kosong', 'belum': 'belum',
                       'sudah': 'sudah', 'mati': 'mati', 'salah': 'salah', 'luar': 'luar' };
     (pl.cells || []).forEach(function (src) {
       var r = src.row - 1, c = src.col - 1;
@@ -1456,7 +1467,7 @@ function logBackup_(date, editor, data, url) {
         id: src.id || uid('titik'),
         s: formulaSpecies(p, r, c), a: src.actual_species_id || null,
         st: statusMap[src.status] || ((src.species_id || src.expected_species_id || src.formula_species_id) ? 'belum' : 'kosong'),
-        lk: !!src.locked, mn: false, note: src.note || '', photo: ''
+        lk: !!src.locked, mn: false, zn: src.status === 'zona-terlarang', note: src.note || '', photo: ''
       };
     });
     normalizeProject(p);
@@ -1467,6 +1478,7 @@ function logBackup_(date, editor, data, url) {
       p.history = pl.history.map(function (e) {
         return { t: e.t, d: e.date || dateKey(e.t), id: e.cell_id, r: (e.row || 1) - 1, c: (e.col || 1) - 1,
                  fs: e.from_status, fa: e.from_actual || null, ts: e.to_status, ta: e.to_actual || null,
+                 fz: e.from_zona ? 1 : 0, tz: e.to_zona ? 1 : 0,
                  exp: e.expected_species_id || null, fd: e.first_day ? 1 : 0, src: e.source || '' };
       });
     } else {
@@ -1494,7 +1506,7 @@ function logBackup_(date, editor, data, url) {
       lines.push([r + 1, c + 1, (c - p.poros.c) * p.spacingX, (r - p.poros.r) * p.spacingY,
         formulaNumber(p, r, c), expected || '', sp ? sp.name : '', sp ? sp.symbol : '',
         cell.a || '', ap ? ap.name : '',
-        STATUS_LABEL[cell.st] || cell.st, cell.lk ? 'ya' : 'tidak',
+        (cell.st === 'luar' && cell.zn) ? 'Zona terlarang' : (STATUS_LABEL[cell.st] || cell.st), cell.lk ? 'ya' : 'tidak',
         cell.note || '', ll ? ll.lat.toFixed(7) : '', ll ? ll.lon.toFixed(7) : ''].map(csvEscape).join(','));
     }
     return lines.join('\n');
@@ -1756,7 +1768,7 @@ function renderSummary() {
     stat(fmt(st.areaHa, 2) + ' ha', 'luas petak') +
     stat(c.active, 'titik tanam') +
     stat(fmt(st.effectiveHa, 2) + ' ha', 'luas efektif') +
-    stat(Math.max(0, c.active - c.planted - c.dead - c.wrong), 'belum ditanam') +
+    stat(c.belum, 'belum ditanam') +
     stat(c.planted, 'sudah benar') +
     stat(c.dead, 'mati / sulam') +
     stat(c.wrong, 'salah tanam') +
@@ -1836,7 +1848,8 @@ function renderTools() {
     '<span><i class="ol-sulam" style="background:' + fadeColor(sp0) + '"></i>Mati/sulam</span>' +
     '<span><i class="ol-salah" style="background:' + darken(sp1, 8) + '"></i>Salah tanam</span>' +
     '<span><i style="background:#bec4bc;border:1.5px dashed #828c82"></i>kosong</span>' +
-    '<span>▨ Luar area</span>' +
+    '<span>🚫 Zona terlarang</span>' +
+    '<span>◌ Luar area</span>' +
     '<span>▦ Blok 5×5</span>';
 }
 
@@ -1894,18 +1907,31 @@ function drawPlot(g, p, ox, oy, cell, opts) {
     var cx = ox + (c - c0 + 0.5) * cell, cy = oy + (r - r0 + 0.5) * cell;
     var rad = Math.max(2, cell * 0.38);
     if (cellObj.st === 'luar') {
-      g.fillStyle = 'rgba(150,150,150,.30)';
-      g.fillRect(cx - cell / 2, cy - cell / 2, cell, cell);
-      g.save();
-      g.beginPath(); g.rect(cx - cell / 2, cy - cell / 2, cell, cell); g.clip();
-      g.strokeStyle = 'rgba(110,110,110,.55)'; g.lineWidth = Math.max(1, cell * 0.06);
-      for (var hx = -cell; hx <= cell; hx += Math.max(4, cell * 0.28)) {
-        g.beginPath(); g.moveTo(cx + hx, cy + cell / 2); g.lineTo(cx + hx + cell / 2, cy - cell / 2); g.stroke();
+      if (cellObj.zn) {
+        /* Zona terlarang: tanda larangan tegas — latar merah, lingkaran
+           merah gelap tebal + garis miring. Beda dari salah tanam yang
+           isinya warna jenis + angka. */
+        g.fillStyle = 'rgba(211,47,47,.22)';
+        g.fillRect(cx - cell / 2, cy - cell / 2, cell, cell);
+        g.beginPath(); g.arc(cx, cy, rad, 0, 7);
+        g.fillStyle = 'rgba(255,255,255,.82)'; g.fill();
+        g.strokeStyle = '#b71c1c'; g.lineWidth = Math.max(2.2, cell * 0.15); g.lineCap = 'round';
+        g.beginPath(); g.arc(cx, cy, rad, 0, 7); g.stroke();
+        var d = rad * 0.72;
+        g.beginPath(); g.moveTo(cx - d, cy + d); g.lineTo(cx + d, cy - d); g.stroke();
+      } else {
+        /* Luar area: sangat samar — lingkaran hollow abu-abu pucat
+           putus-putus, tanpa isi, tanpa tanda silang. */
+        g.fillStyle = 'rgba(150,150,150,.08)';
+        g.fillRect(cx - cell / 2, cy - cell / 2, cell, cell);
+        g.beginPath(); g.arc(cx, cy, rad * 0.82, 0, 7);
+        g.strokeStyle = 'rgba(140,150,140,.55)'; g.lineWidth = Math.max(1, cell * 0.05);
+        if (g.setLineDash) g.setLineDash([Math.max(2, cell * 0.11), Math.max(2, cell * 0.09)]);
+        g.stroke();
+        if (g.setLineDash) g.setLineDash([]);
+        g.beginPath(); g.arc(cx, cy, Math.max(1.2, cell * 0.06), 0, 7);
+        g.fillStyle = 'rgba(140,150,140,.45)'; g.fill();
       }
-      g.restore();
-      g.strokeStyle = '#6d6d6d'; g.lineWidth = Math.max(1.5, cell * 0.09); g.lineCap = 'round';
-      g.beginPath(); g.moveTo(cx - rad * 0.8, cy - rad * 0.8); g.lineTo(cx + rad * 0.8, cy + rad * 0.8);
-      g.moveTo(cx + rad * 0.8, cy - rad * 0.8); g.lineTo(cx - rad * 0.8, cy + rad * 0.8); g.stroke();
       continue;
     }
     var isPoros = (r === p.poros.r && c === p.poros.c);
@@ -2072,7 +2098,7 @@ function applyToolAt(r, c, isDrag) {
   if (tool === 'jenis') {
     // Alat Tanam Aktual: catat jenis yang benar-benar tertanam, status
     // dinilai otomatis dari angka titik itu.
-    if (cell.st === 'luar') { if (!isDrag) toast('Titik Luar area'); return; }
+    if (cell.st === 'luar') { if (!isDrag) toast(cell.zn ? 'Titik Zona terlarang' : 'Titik Luar area'); return; }
     var beforeStJ = cell.st, beforeAJ = cell.a;
     C.setActual(p, r, c, brushSpecies);
     if (cell.st !== beforeStJ || cell.a !== beforeAJ) changed = true;
@@ -2089,7 +2115,10 @@ function applyToolAt(r, c, isDrag) {
     }
     if (cell.st !== beforeSt || cell.a !== beforeA) changed = true;
   } else if (tool === 'zona' || tool === 'luar') {
-    if (cell.st !== 'luar') { C.setManualStatus(p, r, c, 'luar'); changed = true; }
+    var wantZona = tool === 'zona';
+    if (cell.st !== 'luar' || !!cell.zn !== wantZona) {
+      C.setManualStatus(p, r, c, 'luar', null, null, wantZona); changed = true;
+    }
   } else if (tool === 'kosong') {
     if (cell.st !== 'kosong' || cell.a) { C.setManualStatus(p, r, c, 'kosong'); changed = true; }
   } else if (tool === 'kunci') {
@@ -2178,7 +2207,8 @@ function showCellDetail(r, c) {
     p.species.map(function (s) { return '<option value="' + s.id + '"' + (s.id === cell.a ? ' selected' : '') + '>' + esc(s.symbol + ' — ' + s.name) + '</option>'; }).join('') + '</select>' +
     '<div class="smalltxt" id="cdAutoHint"></div>' +
     '<label>Status</label><select id="cdStatus">' +
-    C.STATUSES.map(function (s) { return '<option value="' + s + '"' + (s === cell.st ? ' selected' : '') + '>' + C.STATUS_LABEL[s] + '</option>'; }).join('') + '</select>' +
+    C.STATUSES.map(function (s) { return '<option value="' + s + '"' + (s === cell.st && !(s === 'luar' && cell.zn) ? ' selected' : '') + '>' + C.STATUS_LABEL[s] + '</option>'; }).join('') +
+    '<option value="zona"' + (cell.st === 'luar' && cell.zn ? ' selected' : '') + '>Zona terlarang</option></select>' +
     '<label class="checkline"><input type="checkbox" id="cdLocked"' + (cell.lk ? ' checked' : '') + '> Titik terkunci</label>' +
     '<label>Catatan</label><textarea id="cdNote" rows="2">' + esc(cell.note) + '</textarea>' +
     photoHtml +
@@ -2212,6 +2242,8 @@ function showCellDetail(r, c) {
     var actualId = $('cdActual').value || null;
     if (chosenStatus === 'mati') {
       C.setManualStatus(p, r, c, 'mati', actualId);
+    } else if (chosenStatus === 'zona') {
+      C.setManualStatus(p, r, c, 'luar', null, null, true);
     } else if (chosenStatus === 'belum' || chosenStatus === 'kosong' || chosenStatus === 'luar') {
       C.setManualStatus(p, r, c, chosenStatus);
     } else {
@@ -2957,7 +2989,7 @@ function renderExportCanvas(p, wPx, hPx, opts, block) {
     });
     g.fillStyle = '#6b7a6e'; g.font = Math.round(23 * u) + 'px system-ui'; g.textAlign = 'left';
     g.fillText('Poros: baris ' + (p.poros.r + 1) + ' kolom ' + (p.poros.c + 1) +
-      ' • kosong ' + c.empty + ' • luar area ' + c.outside + ' • mati/sulam ' + c.dead + ' • salah tanam ' + c.wrong,
+      ' • kosong ' + c.empty + ' • zona terlarang ' + c.zona + ' • luar area ' + c.outside + ' • mati/sulam ' + c.dead + ' • salah tanam ' + c.wrong,
       cardX + pad, y + cardH - 34 * u);
     y += cardH + Math.round(26 * u);
   }
@@ -3031,7 +3063,8 @@ function renderExportCanvas(p, wPx, hPx, opts, block) {
       { fill: fadeColor(sp0), outline: '#111111', label: 'Mati/sulam' },
       { fill: darken(sp1, 8), outline: '#d32f2f', label: 'Salah tanam' },
       { fill: '#bec4bc', outline: '#828c82', label: 'Kosong' },
-      { fill: '#c9c9c9', outline: '#6d6d6d', label: 'Luar area' }];
+      { fill: 'rgba(255,255,255,.9)', outline: '#b71c1c', label: 'Zona terlarang', zona: true },
+      { fill: 'rgba(201,201,201,.25)', outline: 'rgba(140,150,140,.6)', label: 'Luar area', luar: true }];
     lx = M + Math.round(16 * u);
     statusLegend.forEach(function (it) {
       g.beginPath(); g.arc(lx + 12 * u, ly2, 11 * u, 0, 7); g.fillStyle = it.fill; g.fill();
@@ -3039,6 +3072,10 @@ function renderExportCanvas(p, wPx, hPx, opts, block) {
       if (it.outline === '#ffffff') {
         g.beginPath(); g.arc(lx + 12 * u, ly2, 14 * u, 0, 7);
         g.strokeStyle = 'rgba(120,135,115,.75)'; g.lineWidth = 1.4 * u; g.stroke();
+      }
+      if (it.zona) {
+        g.strokeStyle = '#b71c1c'; g.lineWidth = 4 * u; g.lineCap = 'round';
+        g.beginPath(); g.moveTo(lx + 4 * u, ly2 + 8 * u); g.lineTo(lx + 20 * u, ly2 - 8 * u); g.stroke();
       }
       g.fillStyle = '#21302a'; g.font = '600 ' + Math.round(21 * u) + 'px system-ui'; g.textAlign = 'left';
       g.fillText(it.label, lx + 28 * u, ly2);

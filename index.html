@@ -148,7 +148,6 @@ img.photoprev{max-width:100%;border-radius:12px;margin-top:8px}
         <div><label>Offset tepi (m)</label><input id="edgeOffset" type="number" step="0.1" min="0"></div>
       </div>
       <div class="row" style="margin-top:10px"><button id="btnSpacing">Terapkan Jarak</button></div>
-      <div id="warningBox"></div>
     </div>
   </section>
 
@@ -577,7 +576,6 @@ function pruneDailyBackups_(keep) {
       <label>Nama pengedit</label><input id="editorName">
       <label>Ukuran teks</label>
       <select id="textSize"><option value="15">Kecil</option><option value="16" selected>Sedang</option><option value="18">Besar</option><option value="20">Sangat besar</option></select>
-      <label>Peringatan berdampingan</label><select id="warnSpecies"></select>
       <div class="row" style="margin-top:10px"><button id="btnSaveSettings">Simpan Pengaturan</button></div>
       <h3>Penyimpanan</h3>
       <div class="smalltxt" id="storageInfo"></div>
@@ -1521,7 +1519,7 @@ var LS_KEY = 'pth-state-v1';
 var state = load() || {
   projects: [C.makeProject({ name: 'Petak Baru', rows: 10, cols: 10 })],
   activeId: null, templates: [],
-  settings: { editor: 'Pengguna', textSize: 16, warnSpecies: 'bete-bete', autoBackup: true, lastBackupAt: 0, showBlockGrid: true, syncUrl: '', syncToken: '', syncBaseVersion: 0, syncDirty: false, syncLastAt: 0, syncStatus: '' }
+  settings: { editor: 'Pengguna', textSize: 16, autoBackup: true, lastBackupAt: 0, showBlockGrid: true, syncUrl: '', syncToken: '', syncBaseVersion: 0, syncDirty: false, syncLastAt: 0, syncStatus: '' }
 };
 if (!state.settings) state.settings = {};
 if (state.settings.editor && state.settings.editor.length === 9 && state.settings.editor.slice(4) === 'Hakim') state.settings.editor = 'Pengguna';
@@ -1630,15 +1628,7 @@ function renderSummary() {
 }
 function stat(v, label) { return '<div class="stat"><b>' + v + '</b><span>' + label + '</span></div>'; }
 
-function renderWarnings() {
-  var p = P(), w = C.warnings(p);
-  var watch = state.settings.warnSpecies;
-  var adj = w.adjacent.filter(function (a) { return a.s === watch; });
-  var sp = C.speciesById(p, watch);
-  var html = '';
-  if (adj.length) html += '<div class="warnbox">⚠ ' + adj.length + ' pasang ' + esc(sp ? sp.name : watch) + ' berdampingan • baris ' + (adj[0].r + 1) + ', kolom ' + (adj[0].c + 1) + '</div>';
-  $('warningBox').innerHTML = html;
-}
+function renderWarnings() {}
 
 /* ---------- toolbar & brush ---------- */
 var TOOLS = [
@@ -3081,8 +3071,6 @@ function renderSettings() {
   $('editorName').value = state.settings.editor;
   $('textSize').value = String(state.settings.textSize);
   document.documentElement.style.setProperty('--fs', state.settings.textSize + 'px');
-  var p = P();
-  $('warnSpecies').innerHTML = speciesOptions(state.settings.warnSpecies, false);
   if (window.Android && Android.photoStorageBytes)
     $('storageInfo').textContent = 'Foto titik: ' + fmt(Android.photoStorageBytes() / 1048576, 1) +
       ' MB • cache satelit: ' + fmt(Android.tileCacheBytes() / 1048576, 1) + ' MB';
@@ -3386,7 +3374,6 @@ function bind() {
   $('btnSaveSettings').onclick = function () {
     state.settings.editor = $('editorName').value.trim() || 'Pengguna';
     state.settings.textSize = +$('textSize').value;
-    state.settings.warnSpecies = $('warnSpecies').value;
     save(false); renderAll(); toast('Pengaturan disimpan');
   };
   $('btnClearPhotos').onclick = function () {

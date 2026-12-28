@@ -447,9 +447,10 @@ function doPost(e) {
     try {
       var name = dailyName_(date);
       var existing = dailyFile_(date);
-      var text = JSON.stringify(body.data);
-      if (existing) existing.setContent(text);
-      else folder_().createFile(name, text, &#x27;application/json&#x27;);
+      // Cadangan harian pertama hari itu TIDAK boleh ditimpa perangkat lain;
+      // itulah gunanya cadangan terpisah bila data utama tertabrak.
+      if (existing) return json_({ ok: true, backup: name, kept: true });
+      folder_().createFile(name, JSON.stringify(body.data), &#x27;application/json&#x27;);
       pruneDailyBackups_(30);
       return json_({ ok: true, backup: name });
     } finally { lockB.releaseLock(); }
@@ -3444,21 +3445,49 @@ function dailyExists(name) {
 function ensureDailyBackup(reason) {
   var dateStr = C.dateKey(new Date());
   var name = C.dailyBackupName(dateStr);
-  if (reason === 'harian' && dailyExists(name)) return false;
+  if (reason === 'harian' && dailyExists(name)) {
+    // Cadangan lokal sudah ada, tetapi salinan Drive hari ini mungkin belum
+    // terunggah (mis. dibuat sebelum sinkron terhubung): tetap coba unggah.
+    maybeUploadDailyBackup();
+    return false;
+  }
   var data = snapshotData(reason, dateStr);
   var res = writeDailyLocal(name, data);
   if (res !== 'OK') { setSyncStatus('Cadangan harian lokal gagal: ' + res); return false; }
   // Salinan terpisah di folder cadangan Drive (SAF), nama berbeda dari data utama.
   if (window.Android && Android.writeBackup && Android.backupFolderLabel && Android.backupFolderLabel())
     Android.writeBackup(name, b64encode(JSON.stringify(data)));
-  // Salinan terpisah di Drive lewat endpoint sinkron.
-  if (syncConfigured() && navigator.onLine) {
-    syncFetch('POST', { token: state.settings.syncToken, action: 'backup', date: dateStr,
-      device: window.Android ? 'Android' : 'iPhone/Web', data: data })
-      .catch(function () {});
-  }
+  // Salinan Drive lewat endpoint sinkron: jalur manual langsung diunggah;
+  // jalur harian menunggu tarik sinkron pertama berhasil (maybeUploadDailyBackup),
+  // supaya isinya data sesudah sinkron, bukan data sebelum terhubung.
+  if (reason === 'manual') uploadDailyToDrive(data, dateStr);
+  else maybeUploadDailyBackup();
   renderDailyBackups();
   return true;
+}
+var dailyDriveDate = '';
+try { dailyDriveDate = localStorage.getItem('pth-daily-drive-date') || ''; } catch (e) {}
+var syncOkOnce = false;
+function uploadDailyToDrive(data, dateStr) {
+  if (!syncConfigured() || !navigator.onLine) return Promise.resolve(false);
+  return syncFetch('POST', { token: state.settings.syncToken, action: 'backup', date: dateStr,
+    device: window.Android ? 'Android' : 'iPhone/Web', data: data })
+    .then(function (res) {
+      if (res && res.ok) {
+        dailyDriveDate = dateStr;
+        try { localStorage.setItem('pth-daily-drive-date', dateStr); } catch (e) {}
+        return true;
+      }
+      return false;
+    })
+    .catch(function () { return false; });
+}
+function maybeUploadDailyBackup() {
+  if (!syncOkOnce || !syncConfigured() || !navigator.onLine) return;
+  var dateStr = C.dateKey(new Date());
+  if (dailyDriveDate === dateStr) return;
+  if (!dailyExists(C.dailyBackupName(dateStr))) ensureDailyBackup('harian');
+  uploadDailyToDrive(snapshotData('harian', dateStr), dateStr);
 }
 function snapshotBeforeRisky(label) {
   var stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -3662,6 +3691,7 @@ function syncNow(manual) {
   }
   syncBusy = true;
   setSyncStatus('Menyinkronkan…');
+  var syncSucceeded = false;
   return syncFetch('GET').then(function (res) {
     if (!res || !res.ok) throw new Error((res && res.error) || 'Koneksi ditolak.');
     var remoteVersion = res.version || 0;
@@ -3670,18 +3700,28 @@ function syncNow(manual) {
       var remoteState = res.data && res.data.state ? res.data.state : res.data;
       if (remoteState && remoteState.projects) applyRemoteState(remoteState, remoteVersion, 'Data diperbarui.');
       else { state.settings.syncBaseVersion = remoteVersion; persistLocal(); renderSync(); }
+      syncSucceeded = true;
       return null;
     }
     if (decision === 'conflict') { showSyncConflict(res); return null; }
-    if (decision === 'push') return pushSync(false, remoteVersion);
+    if (decision === 'push') return pushSync(false, remoteVersion).then(function (r) {
+      if (r && r.ok) syncSucceeded = true;
+      return r;
+    });
     state.settings.syncLastAt = Date.now(); persistLocal(); renderSync();
     setSyncStatus('Sinkron • versi ' + remoteVersion + '.');
     if (manual) toast('Sinkron');
+    syncSucceeded = true;
     return null;
   }).catch(function (e) {
     setSyncStatus('Gagal: ' + e.message);
     if (manual) toast('Sinkron gagal: ' + e.message);
-  }).then(function () { syncBusy = false; renderSync(); });
+  }).then(function () {
+    syncBusy = false; renderSync();
+    // Cadangan harian ke Drive sesudah tarik sinkron pertama berhasil,
+    // bukan saat aplikasi baru dibuka.
+    if (syncSucceeded) { syncOkOnce = true; maybeUploadDailyBackup(); }
+  });
 }
 function scheduleSyncPush() {
   if (!syncConfigured()) return;
@@ -3725,9 +3765,9 @@ window.PTHTest = { makeExport: makeExport, renderExportCanvas: renderExportCanva
 initMapEvents();
 bind();
 bindSync();
-if (state.settings.appVersionSeen !== '1.0.9') {
+if (state.settings.appVersionSeen !== '1.0.10') {
   snapshotBeforeRisky('migrasi');
-  state.settings.appVersionSeen = '1.0.9';
+  state.settings.appVersionSeen = '1.0.10';
   persistLocal();
 }
 ensureDailyBackup('harian');

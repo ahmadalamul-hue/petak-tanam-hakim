@@ -706,7 +706,7 @@ function logBackup_(date, editor, data, url) {
       <div class="row" style="margin-top:8px">
         <button class="secondary" id="btnClearPhotos">Hapus Foto Titik</button>
       </div>
-      <div class="smalltxt" style="margin-top:10px">Petak Tanam Hakim v1.0.13</div>
+      <div class="smalltxt" style="margin-top:10px">Petak Tanam Hakim v1.0.14</div>
     </div>
   </section>
 </main>
@@ -3877,7 +3877,8 @@ function applyRemoteState(remoteState, version, note) {
   fitView(); renderAll(); renderSync();
   setSyncStatus(note || 'Data diperbarui.');
 }
-function pushSync(force, baseVersion) {
+function pushSync(force, baseVersion, attempt) {
+  attempt = attempt || 0;
   var payload = { token: state.settings.syncToken, action: 'put',
     baseVersion: baseVersion != null ? baseVersion : (state.settings.syncBaseVersion || 0),
     force: !!force, device: window.Android ? 'Android' : 'iPhone/Web',
@@ -3891,33 +3892,37 @@ function pushSync(force, baseVersion) {
       setSyncStatus('Terkirim • versi ' + res.version + '.');
       return res;
     }
-    if (res && res.conflict) { showSyncConflict(res); return res; }
+    if (res && res.conflict) {
+      // Konflik: langsung gabung per titik, tanpa dialog pilihan.
+      state.settings.syncDirty = true;
+      persistLocal();
+      if (attempt >= 3) {
+        setSyncStatus('Konflik sinkron. Coba lagi nanti.');
+        return res;
+      }
+      return mergeRemoteAndPush(res, attempt + 1);
+    }
     throw new Error((res && res.error) || 'Penyimpanan ditolak.');
   });
 }
-function showSyncConflict(remote) {
+function mergeRemoteAndPush(remote, attempt) {
   var remoteState = remote.data && remote.data.state ? remote.data.state : remote.data;
-  modal('<h2>Konflik Sinkron</h2><p>Versi Drive: ' + remote.version + '</p>' +
-    '<div class="row"><button id="cfMerge">Gabung per Titik</button></div>' +
-    '<div class="row" style="margin-top:8px"><button class="secondary" id="cfPull">Ambil Data Drive</button></div>' +
-    '<div class="row" style="margin-top:8px"><button class="warn" id="cfPush">Timpa Drive</button></div>' +
-    '<div class="row" style="margin-top:8px"><button class="secondary" id="cfCancel">Nanti</button></div>');
-  $('cfCancel').onclick = closeModal;
-  $('cfPull').onclick = function () { closeModal(); applyRemoteState(remoteState, remote.version, 'Data Drive diterapkan.'); };
-  $('cfPush').onclick = function () { closeModal(); pushSync(true, remote.version).catch(function(e){ setSyncStatus('Gagal: ' + e.message); }); };
-  $('cfMerge').onclick = function () {
-    snapshotBeforeRisky('sinkron');
-    closeModal();
-    var merged = C.mergeStates({ projects: state.projects, activeId: state.activeId, templates: state.templates }, remoteState);
-    applyingSync = true;
+  if (!remoteState || !remoteState.projects) throw new Error('Data Drive tidak valid.');
+  snapshotBeforeRisky('sinkron');
+  setSyncStatus('Menggabungkan…');
+  var merged = C.mergeStates({ projects: state.projects, activeId: state.activeId, templates: state.templates }, remoteState);
+  applyingSync = true;
+  try {
     state.projects = merged.projects; state.templates = merged.templates; state.activeId = merged.activeId;
     state.projects.forEach(function (pr) { C.normalizeProject(pr); C.ensureDaily(pr, 'migration'); });
+    if (!state.projects.some(function (pr) { return pr.id === state.activeId; }))
+      state.activeId = state.projects.length ? state.projects[0].id : null;
+    state.settings.syncBaseVersion = remote.version;
     state.settings.syncDirty = true;
-    persistLocal(); applyingSync = false;
-    fitView(); renderAll();
-    pushSync(false, remote.version).then(function () { setSyncStatus('Terkirim.'); })
-      .catch(function (e) { setSyncStatus('Gagal: ' + e.message); });
-  };
+    persistLocal();
+  } finally { applyingSync = false; }
+  fitView(); renderAll(); renderSync();
+  return pushSync(false, remote.version, attempt);
 }
 function syncNow(manual) {
   if (!syncConfigured()) { if (manual) toast('URL dan token wajib diisi'); return Promise.resolve(); }
@@ -3941,7 +3946,10 @@ function syncNow(manual) {
       syncSucceeded = true;
       return null;
     }
-    if (decision === 'conflict') { showSyncConflict(res); return null; }
+    if (decision === 'conflict') return mergeRemoteAndPush(res, 0).then(function (r) {
+      if (r && r.ok) syncSucceeded = true;
+      return r;
+    });
     if (decision === 'push') return pushSync(false, remoteVersion).then(function (r) {
       if (r && r.ok) syncSucceeded = true;
       return r;

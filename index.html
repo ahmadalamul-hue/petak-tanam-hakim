@@ -706,7 +706,7 @@ function logBackup_(date, editor, data, url) {
       <div class="row" style="margin-top:8px">
         <button class="secondary" id="btnClearPhotos">Hapus Foto Titik</button>
       </div>
-      <div class="smalltxt" style="margin-top:10px">Petak Tanam Hakim v1.0.14</div>
+      <div class="smalltxt" style="margin-top:10px">Petak Tanam Hakim v1.0.15</div>
     </div>
   </section>
 </main>
@@ -1682,7 +1682,7 @@ if (!state.activeId || !state.projects.some(function (p) { return p.id === state
    hari pertama 26 Desember 2026. */
 state.projects.forEach(function (pr) { C.normalizeProject(pr); C.ensureDaily(pr, 'migration'); });
 
-var tool = 'pilih';           // pilih|jenis|status|zona|luar|kosong|kunci|poros|geser
+var tool = 'geser';           // pilih|jenis|status|zona|luar|kosong|kunci|poros|geser
 var brushSpecies = null, brushStatus = 'sudah', brushActual = '__angka__';
 var view = { scale: 28, ox: 20, oy: 20 };  // px per sel, offset
 var selected = null;          // {r,c}
@@ -3295,7 +3295,7 @@ function switchTab(name) {
   Array.prototype.forEach.call($('tabs').children, function (b) {
     b.classList.toggle('active', b.dataset.tab === name);
   });
-  if (name === 'peta') setTimeout(renderMap, 30);
+  if (name === 'peta') { tool = 'geser'; renderTools(); setTimeout(renderMap, 30); }
   if (name === 'rekap') renderRecap();
   if (name === 'lainnya') renderDailyBackups(true);
   window.scrollTo(0, 0);

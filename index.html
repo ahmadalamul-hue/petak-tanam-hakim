@@ -1995,7 +1995,10 @@ function fadeColor(hex) {
 
 function renderMap() {
   if (!canvas) return;
-  var dpr = window.devicePixelRatio || 1;
+  // Batasi DPR 2: di iPhone DPR 3 membuat canvas 2,25x lebih besar dan
+  // render 2.025 titik bergradien jadi berat di WebKit; beda visualnya
+  // nyaris tidak terlihat di layar sekecil itu.
+  var dpr = Math.min(window.devicePixelRatio || 1, 2);
   var w = canvas.clientWidth, h = canvas.clientHeight;
   if (canvas.width !== w * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -3257,6 +3260,7 @@ function switchTab(name) {
   });
   if (name === 'peta') setTimeout(renderMap, 30);
   if (name === 'rekap') renderRecap();
+  if (name === 'lainnya') renderDailyBackups(true);
   window.scrollTo(0, 0);
 }
 
@@ -3566,25 +3570,58 @@ function snapshotData(reason, dateStr) {
                  projects: d.state.projects.length };
   return d;
 }
+/* Di web, cadangan lokal disimpan di localStorage yang kuotanya kecil
+   (iOS Safari ±5 MB) dan penulisannya sinkron. Daftar cadangan dibatasi
+   jumlah + total ukuran, dan hasil parse-nya di-cache: sebelumnya daftar
+   berisi sampai 30 salinan penuh (±400 KB per salinan) yang di-parse dan
+   di-stringify ulang pada tiap render/sinkron, sampai Safari macet
+   beberapa detik sesudah aplikasi dibuka. Cadangan jangka panjang tetap
+   di Drive (cadangan harian terunggah), salinan lokal cukup yang terbaru. */
+var WEB_DAILY_MAX = 4, WEB_DAILY_MAX_CHARS = 1200000;
+var webDailyCache = null;
+function pruneWebDaily(list) {
+  list = C.pruneBackupList(list, WEB_DAILY_MAX);
+  var total = 0;
+  for (var i = 0; i < list.length; i++) {
+    total += (list[i].size || 0);
+    if (total > WEB_DAILY_MAX_CHARS && i > 0) return list.slice(0, i);
+  }
+  return list;
+}
 function webDailyList() {
-  try { return JSON.parse(localStorage.getItem(DAILY_LS) || '[]'); } catch (e) { return []; }
+  if (webDailyCache) return webDailyCache;
+  var raw = '';
+  try { raw = localStorage.getItem(DAILY_LS) || '[]'; } catch (e) {}
+  var list = [];
+  try { list = JSON.parse(raw); } catch (e) { list = []; }
+  if (!Array.isArray(list)) list = [];
+  webDailyCache = pruneWebDaily(list);
+  // Sekali jalan: pangkas daftar lama yang sudah membengkak di perangkat.
+  if (raw.length > WEB_DAILY_MAX_CHARS) {
+    try { localStorage.setItem(DAILY_LS, JSON.stringify(webDailyCache)); } catch (e) {}
+  }
+  return webDailyCache;
 }
 function writeDailyLocal(name, data) {
   var text = JSON.stringify(data);
   if (window.Android && Android.writeDailyBackup)
     return Android.writeDailyBackup(name, b64encode(text));
   var list = webDailyList().filter(function (x) { return x.name !== name; });
-  list.push({ name: name, size: text.length, modified: Date.now(),
+  list.unshift({ name: name, size: text.length, modified: Date.now(),
               planted: data.snapshot.planted, date: data.snapshot.date, data: data });
-  list = C.pruneBackupList(list, 30);
-  try { localStorage.setItem(DAILY_LS, JSON.stringify(list)); return 'OK'; }
-  catch (e) {
-    // Kuota browser penuh: buang yang tertua sampai muat.
-    while (list.length > 1) {
-      list.pop();
-      try { localStorage.setItem(DAILY_LS, JSON.stringify(list)); return 'OK'; } catch (e2) {}
-    }
-    return 'Penyimpanan browser penuh untuk cadangan harian';
+  list = pruneWebDaily(list);
+  try {
+    localStorage.setItem(DAILY_LS, JSON.stringify(list));
+    webDailyCache = list;
+    return 'OK';
+  } catch (e) {
+    // Kuota penuh: simpan hanya cadangan terbaru ini, satu percobaan lagi.
+    try {
+      var only = list.slice(0, 1);
+      localStorage.setItem(DAILY_LS, JSON.stringify(only));
+      webDailyCache = only;
+      return 'OK';
+    } catch (e2) { return 'Penyimpanan browser penuh untuk cadangan harian'; }
   }
 }
 function dailyExists(name) {
@@ -3668,9 +3705,12 @@ function dailyBackupEntries() {
     return { name: x.name, size: x.size, modified: x.modified, planted: x.planted };
   });
 }
-function renderDailyBackups() {
+function renderDailyBackups(force) {
   var el = $('dailyBackupList');
   if (!el) return;
+  // Daftar ini hanya tampil di tab GPS dll; jangan render (dan jangan
+  // sentuh penyimpanan cadangan) pada tiap renderAll/sinkron.
+  if (!force && !$('tab-lainnya').classList.contains('active')) return;
   var list = dailyBackupEntries();
   if (!list.length) {
     el.innerHTML = '<div class="smalltxt">Belum ada cadangan.</div>';

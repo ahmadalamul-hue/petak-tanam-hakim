@@ -56,6 +56,7 @@ label{display:block;font-size:.85em;color:var(--muted);margin:10px 0 4px;font-we
 input,select,textarea{width:100%;padding:11px;border:1.5px solid #c9d6bf;border-radius:12px;font-size:1em;background:#fff;color:var(--ink);outline:none}
 input:focus,select:focus,textarea:focus{border-color:var(--green3);box-shadow:0 0 0 3px rgba(46,158,91,.18)}
 input[type=color]{padding:2px;height:46px}
+input[type=range]{padding:0;accent-color:var(--green2)}
 input[type=checkbox],input[type=radio]{width:auto;transform:scale(1.3);margin-right:8px;accent-color:var(--green2)}
 .checkline{display:flex;align-items:center;gap:6px;padding:8px 0;font-size:1em;color:var(--ink)}
 nav.tabs{position:fixed;left:0;right:0;bottom:0;background:rgba(255,253,247,.97);border-top:1px solid var(--line);display:flex;z-index:30;box-shadow:0 -4px 18px rgba(46,74,42,.16);padding:5px 4px calc(5px + env(safe-area-inset-bottom))}
@@ -69,6 +70,7 @@ nav.tabs button.active{color:#fff;background:linear-gradient(160deg,var(--green2
 .maptools button{width:36px;height:36px;padding:0;border-radius:10px;background:rgba(255,253,247,.95);color:var(--green);border:1px solid var(--line);box-shadow:0 2px 6px rgba(0,0,0,.22);font-weight:800;font-size:.95em}
 .toolbar{display:flex;gap:6px;margin:0 0 9px;overflow-x:auto;padding-bottom:3px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .toolbar button{flex:none;background:#eef3e6;color:var(--green);box-shadow:none;border:1.5px solid #d3e0c6;padding:7px 11px;font-size:.84em;border-radius:18px;white-space:nowrap}
+.row button.active{background:linear-gradient(160deg,var(--green2),var(--green));color:#fff}
 .toolbar button.active{background:linear-gradient(160deg,var(--green2),var(--green));color:#fff;border-color:var(--green);box-shadow:0 4px 11px rgba(20,83,45,.38)}
 .legend{display:flex;gap:7px;flex-wrap:wrap;font-size:.82em;color:var(--ink);margin-top:11px}
 .legend span{background:#f4f7ec;border:1px solid var(--line);border-radius:20px;padding:4px 10px 4px 6px;display:inline-flex;align-items:center;gap:6px}
@@ -158,6 +160,30 @@ img.photoprev{max-width:100%;border-radius:12px;margin-top:8px}
       </div>
       <div class="legend" id="mapLegend"></div>
       <label class="checkline"><input type="checkbox" id="mapBlockGrid" checked> Garis blok 5×5</label>
+      <h3>Latar Peta</h3>
+      <label>Sumber latar</label>
+      <select id="bgMode">
+        <option value="none">Tanpa latar</option>
+        <option value="satellite">Satelit</option>
+        <option value="image">Gambar sendiri</option>
+      </select>
+      <input type="file" id="bgFile" accept="image/*" style="display:none">
+      <div class="row" style="margin-top:10px">
+        <button class="secondary" id="btnBgUpload">Unggah Gambar</button>
+        <button class="secondary" id="btnBgAlign">Atur Posisi</button>
+      </div>
+      <div id="bgControls" style="display:none">
+        <label>Skala <span id="bgScaleVal"></span></label>
+        <input type="range" id="bgScale" min="20" max="400" step="1">
+        <label>Putar <span id="bgRotationVal"></span></label>
+        <input type="range" id="bgRotation" min="-180" max="180" step="1">
+        <label>Opasitas <span id="bgOpacityVal"></span></label>
+        <input type="range" id="bgOpacity" min="10" max="100" step="1">
+        <label class="checkline"><input type="checkbox" id="bgLocked"> Kunci posisi</label>
+        <div class="row" style="margin-top:8px">
+          <button class="danger" id="btnBgDelete">Hapus Gambar</button>
+        </div>
+      </div>
       <h3>Ukuran petak</h3>
       <div id="resizeBox"></div>
       <h3>Jarak tanam</h3>
@@ -706,7 +732,7 @@ function logBackup_(date, editor, data, url) {
       <div class="row" style="margin-top:8px">
         <button class="secondary" id="btnClearPhotos">Hapus Foto Titik</button>
       </div>
-      <div class="smalltxt" style="margin-top:10px">Petak Tanam Hakim v1.0.15</div>
+      <div class="smalltxt" style="margin-top:10px">Petak Tanam Hakim v1.0.16</div>
     </div>
   </section>
 </main>
@@ -746,6 +772,32 @@ function logBackup_(date, editor, data, url) {
              parity: { even: 'bete-bete', odd: 'sengon' }, perNumber: {} };
   }
   function emptyCell() { return { id: uid('titik'), s: null, a: null, st: 'kosong', lk: false, mn: false, zn: false, note: '', photo: '' }; }
+  /* Latar peta per proyek: mode none|satellite|image. Gambar disimpan
+     sebagai data URL JPEG terkompres di proyek agar ikut sinkron/cadangan.
+     cx/cy = pusat gambar dalam satuan sel dari sudut kiri-atas grid,
+     widthCells = lebar gambar dalam satuan sel. */
+  function defaultBackground() {
+    return { mode: 'none', image: '', w: 0, h: 0, cx: 0, cy: 0,
+             widthCells: 0, rotation: 0, opacity: 0.85, locked: false, updatedAt: '' };
+  }
+  function normalizeBackground(p) {
+    var bg = (p.background && typeof p.background === 'object') ? p.background : {};
+    var out = defaultBackground();
+    out.mode = ['none', 'satellite', 'image'].indexOf(bg.mode) >= 0 ? bg.mode : 'none';
+    out.image = (typeof bg.image === 'string' && bg.image.indexOf('data:image/') === 0 &&
+                 bg.image.length <= 2800000) ? bg.image : '';
+    if (out.mode === 'image' && !out.image) out.mode = 'none';
+    out.w = Math.max(0, Math.min(4096, Number(bg.w) || 0));
+    out.h = Math.max(0, Math.min(4096, Number(bg.h) || 0));
+    out.cx = Number(bg.cx) || 0; out.cy = Number(bg.cy) || 0;
+    out.widthCells = Math.max(0, Math.min(1000, Number(bg.widthCells) || 0));
+    out.rotation = Math.max(-180, Math.min(180, Number(bg.rotation) || 0));
+    out.opacity = Math.max(0.1, Math.min(1, bg.opacity == null ? 0.85 : Number(bg.opacity) || 0.85));
+    out.locked = !!bg.locked;
+    out.updatedAt = typeof bg.updatedAt === 'string' ? bg.updatedAt : '';
+    p.background = out;
+    return out;
+  }
 
   function makeProject(opts) {
     opts = opts || {};
@@ -762,6 +814,7 @@ function logBackup_(date, editor, data, url) {
       spacingX: 4, spacingY: 4, edgeOffset: 2, northDeg: 0, slopePercent: null,
       species: defaultSpecies(), formula: defaultFormula(), cells: cells,
       gps: { enabled: false, lat: null, lon: null, accuracy: null, boundary: [] },
+      background: defaultBackground(),
       daily: { baselineAt: now, baselineDate: dateKey(now), firstDay: null, label: 'awal', cells: {} },
       history: []
     };
@@ -793,6 +846,7 @@ function logBackup_(date, editor, data, url) {
   /* Samakan cache jenis titik dengan angka dan nilai ulang status aktual.
      Data lama yang menyimpan override jenis per titik diabaikan: angka menang. */
   function normalizeProject(p) {
+    normalizeBackground(p);
     ensureCellIds(p);
     for (var r = 0; r < p.rows; r++) for (var c = 0; c < p.cols; c++) {
       var cell = p.cells[idx(p, r, c)];
@@ -1419,6 +1473,7 @@ function logBackup_(date, editor, data, url) {
         species: p.species, counts: st.counts.bySpecies, cells: cells,
         gps: { enabled: p.gps.enabled, poros_lat: p.gps.lat, poros_lon: p.gps.lon,
                accuracy_m: p.gps.accuracy, boundary: p.gps.boundary || [] },
+        background: clone(normalizeBackground(p)),
         daily: p.daily || null,
         history: (p.history || []).map(function (e) {
           return { t: e.t, date: e.d, cell_id: e.id, row: e.r + 1, col: e.c + 1,
@@ -1470,6 +1525,7 @@ function logBackup_(date, editor, data, url) {
         lk: !!src.locked, mn: false, zn: src.status === 'zona-terlarang', note: src.note || '', photo: ''
       };
     });
+    if (pl.background) p.background = pl.background;
     normalizeProject(p);
     if (pl.gps) p.gps = { enabled: !!pl.gps.enabled, lat: pl.gps.poros_lat, lon: pl.gps.poros_lon,
                           accuracy: pl.gps.accuracy_m, boundary: pl.gps.boundary || [] };
@@ -1582,6 +1638,11 @@ function logBackup_(date, editor, data, url) {
     });
     hist.sort(function (a, b) { return a.t < b.t ? -1 : a.t > b.t ? 1 : 0; });
     out.history = hist;
+    /* Latar: pemenang = penyelarasan yang terakhir diubah. */
+    var lb = normalizeBackground(clone(local)), rb = normalizeBackground(clone(remote));
+    out.background = clone((rb.updatedAt || '') > (lb.updatedAt || '') ? rb
+                           : (lb.updatedAt || '') > (rb.updatedAt || '') ? lb
+                           : (newer === remote ? rb : lb));
     out.updatedAt = (local.updatedAt || '') > (remote.updatedAt || '') ? local.updatedAt : remote.updatedAt;
     normalizeProject(out);
     return out;
@@ -1650,7 +1711,7 @@ function logBackup_(date, editor, data, url) {
     toCSV: toCSV, toKML: toKML, toGPX: toGPX,
     mergeProject: mergeProject, mergeStates: mergeStates, syncDecision: syncDecision,
     dailyBackupName: dailyBackupName, plantedCount: plantedCount, pruneBackupList: pruneBackupList,
-    needsUserName: needsUserName };
+    needsUserName: needsUserName, defaultBackground: defaultBackground, normalizeBackground: normalizeBackground };
   root.PTHCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -1689,7 +1750,8 @@ var selected = null;          // {r,c}
 var undoStack = [], redoStack = [];
 var fieldRow = 0;
 var recapDate = C.dateKey(new Date());
-var satOn = false, satZoom = 18, tileImgs = {};
+var satZoom = 18, tileImgs = {};
+var bgAlignMode = false, bgImgCache = { key: '', img: null };
 var compassDeg = null;
 
 function P() { return state.projects.filter(function (p) { return p.id === state.activeId; })[0]; }
@@ -1873,7 +1935,9 @@ function drawPlot(g, p, ox, oy, cell, opts) {
   var r0 = opts.r0 || 0, c0 = opts.c0 || 0, r1 = opts.r1 != null ? opts.r1 : p.rows, c1 = opts.c1 != null ? opts.c1 : p.cols;
   g.fillStyle = opts.bg || '#eef3e2';
   g.fillRect(ox - cell * 0.4, oy - cell * 0.4, (c1 - c0) * cell + cell * 0.8, (r1 - r0) * cell + cell * 0.8);
-  if (opts.satellite) drawSatellite(g, p, ox, oy, cell);
+  var bgMode = (p.background && p.background.mode) || 'none';
+  if (opts.satellite || (opts.background !== false && bgMode === 'satellite')) drawSatellite(g, p, ox, oy, cell);
+  else if (opts.background !== false && bgMode === 'image') drawBackgroundImage(g, p, ox, oy, cell, r0, c0, r1, c1);
   g.strokeStyle = 'rgba(90,110,80,.25)'; g.lineWidth = 1;
   for (var c = c0; c <= c1; c++) { g.beginPath(); g.moveTo(ox + (c - c0) * cell, oy); g.lineTo(ox + (c - c0) * cell, oy + (r1 - r0) * cell); g.stroke(); }
   for (var r = r0; r <= r1; r++) { g.beginPath(); g.moveTo(ox, oy + (r - r0) * cell); g.lineTo(ox + (c1 - c0) * cell, oy + (r - r0) * cell); g.stroke(); }
@@ -1885,7 +1949,7 @@ function drawPlot(g, p, ox, oy, cell, opts) {
   var showBlock = opts.blockGrid != null ? opts.blockGrid : state.settings.showBlockGrid !== false;
   if (showBlock) {
     var majorW = Math.max(2.1, Math.min(4.2, cell * 0.12));
-    var passes = opts.satellite
+    var passes = (opts.satellite || (opts.background !== false && bgMode !== 'none'))
       ? [{ style: 'rgba(255,255,255,.55)', w: majorW + 1.6 }, { style: 'rgba(13,61,32,.78)', w: majorW }]
       : [{ style: 'rgba(20,83,45,.68)', w: majorW }];
     passes.forEach(function (pass) {
@@ -2029,7 +2093,89 @@ function renderMap() {
   if (canvas.width !== w * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#e9efdc'; ctx.fillRect(0, 0, w, h);
-  drawPlot(ctx, P(), view.ox, view.oy, view.scale, { satellite: satOn });
+  drawPlot(ctx, P(), view.ox, view.oy, view.scale, {});
+}
+
+/* ---------- latar gambar sendiri ---------- */
+function bgOf(p) { return C.normalizeBackground(p || P()); }
+function backgroundImage(p) {
+  var bg = bgOf(p);
+  if (!bg.image) return null;
+  var key = p.id + ':' + bg.image.length + ':' + bg.updatedAt;
+  if (bgImgCache.key === key) return bgImgCache.img;
+  var img = new Image();
+  img.onload = function () { renderMap(); };
+  img.src = bg.image;
+  bgImgCache = { key: key, img: img };
+  return img;
+}
+function drawBackgroundImage(g, p, ox, oy, cell, r0, c0, r1, c1) {
+  var bg = bgOf(p), img = backgroundImage(p);
+  if (!img || !img.complete || !img.naturalWidth) return;
+  var aspect = (bg.w && bg.h) ? bg.w / bg.h : img.naturalWidth / img.naturalHeight;
+  var wPx = (bg.widthCells || p.cols) * cell, hPx = wPx / aspect;
+  g.save();
+  g.beginPath(); g.rect(ox, oy, (c1 - c0) * cell, (r1 - r0) * cell); g.clip();
+  g.translate(ox + (bg.cx - c0) * cell, oy + (bg.cy - r0) * cell);
+  g.rotate((bg.rotation || 0) * Math.PI / 180);
+  g.globalAlpha = bg.opacity == null ? 0.85 : bg.opacity;
+  g.drawImage(img, -wPx / 2, -hPx / 2, wPx, hPx);
+  g.restore();
+}
+function touchBackground() {
+  var bg = bgOf(P());
+  bg.updatedAt = new Date().toISOString();
+  save(); renderMap(); renderBackgroundControls();
+}
+function renderBackgroundControls() {
+  if (!$('bgMode')) return;
+  var p = P(), bg = bgOf(p);
+  $('bgMode').value = bg.mode;
+  $('bgControls').style.display = bg.image ? '' : 'none';
+  $('btnBgUpload').textContent = bg.image ? 'Ganti Gambar' : 'Unggah Gambar';
+  $('btnBgAlign').textContent = bgAlignMode ? 'Selesai Atur' : 'Atur Posisi';
+  $('btnBgAlign').classList.toggle('active', bgAlignMode);
+  $('bgLocked').checked = !!bg.locked;
+  var scalePct = Math.round((bg.widthCells || p.cols) / p.cols * 100);
+  $('bgScale').value = Math.max(20, Math.min(400, scalePct));
+  $('bgScaleVal').textContent = scalePct + '%';
+  $('bgRotation').value = Math.round(bg.rotation || 0);
+  $('bgRotationVal').textContent = Math.round(bg.rotation || 0) + '°';
+  $('bgOpacity').value = Math.round((bg.opacity == null ? 0.85 : bg.opacity) * 100);
+  $('bgOpacityVal').textContent = $('bgOpacity').value + '%';
+  var sat = $('satEnabled'); if (sat) sat.checked = bg.mode === 'satellite';
+}
+function processBackgroundFile(file) {
+  if (!file) return;
+  if (file.size > 15 * 1024 * 1024) { toast('Gambar terlalu besar (maks 15 MB)'); return; }
+  var url = URL.createObjectURL(file), img = new Image();
+  img.onload = function () {
+    URL.revokeObjectURL(url);
+    var maxSide = 2048;
+    var scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+    var dataUrl = '';
+    for (var attempt = 0; attempt < 6; attempt++) {
+      var cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      cv.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      dataUrl = cv.toDataURL('image/jpeg', [0.82, 0.72, 0.62, 0.52, 0.45, 0.4][attempt]);
+      if (dataUrl.length <= 1800000) break;
+      scale *= 0.75;
+    }
+    if (dataUrl.length > 2400000) { toast('Gambar terlalu besar'); return; }
+    var p = P(), bg = bgOf(p);
+    var aspect = img.naturalWidth / img.naturalHeight;
+    bg.image = dataUrl; bg.w = Math.round(img.naturalWidth * scale); bg.h = Math.round(img.naturalHeight * scale);
+    bg.mode = 'image'; bg.locked = false; bg.opacity = 0.85; bg.rotation = 0;
+    bg.cx = p.cols / 2; bg.cy = p.rows / 2;
+    bg.widthCells = Math.max(p.cols, p.rows * aspect);
+    bgAlignMode = true;
+    touchBackground();
+    toast('Atur posisi gambar');
+  };
+  img.onerror = function () { URL.revokeObjectURL(url); toast('Gambar tidak valid'); };
+  img.src = url;
 }
 
 /* ---------- satelit ---------- */
@@ -2130,12 +2276,15 @@ function afterChange(msg) { save(); renderAll(); if (msg) toast(msg); }
 
 function initMapEvents() {
   canvas = $('map'); ctx = canvas.getContext('2d');
-  var pointers = {}, lastPinch = 0, painting = false, panning = null, undoPushed = false;
+  var pointers = {}, lastPinch = 0, painting = false, panning = null, undoPushed = false, bgDrag = null;
   canvas.addEventListener('pointerdown', function (e) {
     canvas.setPointerCapture(e.pointerId);
     pointers[e.pointerId] = { x: e.offsetX, y: e.offsetY };
     var ids = Object.keys(pointers);
-    if (ids.length === 2) { painting = false; panning = null; return; }
+    if (ids.length === 2) { painting = false; panning = null; bgDrag = null; return; }
+    if (bgAlignMode && bgOf(P()).mode === 'image' && !bgOf(P()).locked) {
+      bgDrag = { x: e.offsetX, y: e.offsetY }; return;
+    }
     if (tool === 'geser') { panning = { x: e.offsetX, y: e.offsetY }; return; }
     var cell = pickCell(e.offsetX, e.offsetY);
     if (cell) {
@@ -2151,8 +2300,19 @@ function initMapEvents() {
     if (ids.length === 2) {
       var a = pointers[ids[0]], b = pointers[ids[1]];
       var d = Math.hypot(a.x - b.x, a.y - b.y);
-      if (lastPinch) zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, d / lastPinch);
+      if (lastPinch && bgAlignMode && bgOf(P()).mode === 'image' && !bgOf(P()).locked) {
+        var bg = bgOf(P());
+        bg.widthCells = Math.max(P().cols * 0.2, Math.min(P().cols * 4, (bg.widthCells || P().cols) * d / lastPinch));
+        bg.updatedAt = new Date().toISOString(); renderMap(); renderBackgroundControls();
+      } else if (lastPinch) zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, d / lastPinch);
       lastPinch = d; return;
+    }
+    if (bgDrag) {
+      var bg2 = bgOf(P());
+      bg2.cx += (e.offsetX - bgDrag.x) / view.scale;
+      bg2.cy += (e.offsetY - bgDrag.y) / view.scale;
+      bg2.updatedAt = new Date().toISOString();
+      bgDrag = { x: e.offsetX, y: e.offsetY }; renderMap(); return;
     }
     if (panning) {
       view.ox += e.offsetX - panning.x; view.oy += e.offsetY - panning.y;
@@ -2167,7 +2327,8 @@ function initMapEvents() {
     delete pointers[e.pointerId];
     if (Object.keys(pointers).length < 2) lastPinch = 0;
     if (painting && undoPushed) { renderSummary(); }
-    painting = false; panning = null; undoPushed = false;
+    if (bgDrag || (bgAlignMode && lastPinch)) save();
+    painting = false; panning = null; undoPushed = false; bgDrag = null;
   }
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
@@ -3286,7 +3447,7 @@ function renderSettings() {
 function renderAll() {
   renderSummary(); renderTools(); renderMap(); renderResize();
   renderProjects(); renderFormula(); renderSpecies(); renderField(); renderRecap();
-  renderGps(); renderSettings();
+  renderGps(); renderSettings(); renderBackgroundControls();
 }
 function switchTab(name) {
   Array.prototype.forEach.call(document.querySelectorAll('.tabpage'), function (s) {
@@ -3532,11 +3693,44 @@ function bind() {
     if (window.Android && Android.stopCompass) Android.stopCompass();
     afterChange('Arah utara tersimpan');
   };
+  // latar gambar sendiri
+  $('bgMode').onchange = function () {
+    var bg = bgOf(P());
+    if (this.value === 'image' && !bg.image) { $('bgFile').click(); this.value = bg.mode; return; }
+    bg.mode = this.value;
+    if (bg.mode === 'satellite' && P().gps.lat == null) toast('Koordinat poros belum ada');
+    touchBackground();
+  };
+  $('btnBgUpload').onclick = function () { $('bgFile').click(); };
+  $('bgFile').onchange = function () { processBackgroundFile(this.files && this.files[0]); this.value = ''; };
+  $('btnBgAlign').onclick = function () {
+    var bg = bgOf(P());
+    if (!bg.image) { $('bgFile').click(); return; }
+    bg.mode = 'image'; bgAlignMode = !bgAlignMode;
+    if (bgAlignMode) bg.locked = false;
+    touchBackground();
+  };
+  $('bgLocked').onchange = function () {
+    bgOf(P()).locked = this.checked;
+    if (this.checked) bgAlignMode = false;
+    touchBackground();
+  };
+  $('bgScale').oninput = function () {
+    bgOf(P()).widthCells = P().cols * (+this.value) / 100;
+    touchBackground();
+  };
+  $('bgRotation').oninput = function () { bgOf(P()).rotation = +this.value; touchBackground(); };
+  $('bgOpacity').oninput = function () { bgOf(P()).opacity = (+this.value) / 100; touchBackground(); };
+  $('btnBgDelete').onclick = function () {
+    var bg = bgOf(P());
+    bg.image = ''; bg.w = 0; bg.h = 0; bg.mode = 'none'; bgAlignMode = false;
+    touchBackground(); toast('Gambar latar dihapus');
+  };
   // satelit
   $('satEnabled').onchange = function () {
-    satOn = this.checked;
-    if (satOn && P().gps.lat == null) { toast('Koordinat poros belum ada'); }
-    renderMap(); switchTab('peta');
+    bgOf(P()).mode = this.checked ? 'satellite' : 'none';
+    if (this.checked && P().gps.lat == null) { toast('Koordinat poros belum ada'); }
+    touchBackground(); switchTab('peta');
   };
   $('satZoom').onchange = function () { satZoom = +this.value; tileImgs = {}; renderMap(); };
   $('btnSatDownload').onclick = function () {

@@ -25,6 +25,19 @@ main{padding:14px 12px 96px;max-width:980px;margin:0 auto}
 .card h2{margin:0 0 12px;font-size:1.12em;color:var(--green);display:flex;align-items:center;gap:9px}
 .card h2::before{content:"";width:5px;height:20px;border-radius:3px;background:linear-gradient(var(--green3),var(--accent));flex:none}
 .card h3{margin:16px 0 8px;font-size:1em;color:var(--green)}
+.foldtoggle{width:100%;display:flex;align-items:center;gap:9px;background:none;color:var(--green);box-shadow:none;border:none;border-radius:10px;padding:2px 0;text-align:left;font-size:1.12em}
+.foldtoggle::before{content:"";width:5px;height:20px;border-radius:3px;background:linear-gradient(var(--green3),var(--accent));flex:none}
+.foldtoggle:active{transform:none}
+.foldtitle{flex:none}
+.foldsummary{display:block;visibility:hidden;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:.72em;font-weight:600;text-align:right}
+.foldarrow{flex:none;width:28px;height:28px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:9px;background:#eef3e6;color:var(--green);font-size:.78em}
+.foldsection{margin-top:16px}
+.foldsection>.foldtoggle{font-size:1em}
+.foldsection>.foldtoggle::before{height:17px}
+[data-fold].folded>.foldbody{display:none}
+[data-fold].folded .foldsummary{visibility:visible}
+[data-fold].folded .foldarrow{transform:rotate(-90deg)}
+.card[data-fold].folded{padding-top:12px;padding-bottom:12px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
 .stat{background:linear-gradient(160deg,#f2f7ea,#e8f1dd);border:1px solid var(--line);border-radius:14px;padding:10px 4px;text-align:center}
@@ -143,10 +156,12 @@ img.photoprev{max-width:100%;border-radius:12px;margin-top:8px}
 <main>
   <!-- ============ PETA ============ -->
   <section class="tabpage active" id="tab-peta">
-    <div class="card">
-      <h2>Ringkasan Petak</h2>
-      <div class="grid3" id="summaryStats"></div>
-      <div id="summarySpecies" style="margin-top:8px"></div>
+    <div class="card" data-fold="summary">
+      <button type="button" class="foldtoggle" data-fold-toggle="summary" aria-expanded="true"><span class="foldtitle">Ringkasan Petak</span><span class="foldsummary" id="summaryFoldSummary"></span><span class="foldarrow">▾</span></button>
+      <div class="foldbody" style="margin-top:12px">
+        <div class="grid3" id="summaryStats"></div>
+        <div id="summarySpecies" style="margin-top:8px"></div>
+      </div>
     </div>
     <div class="card">
       <h2>Peta Plot</h2>
@@ -160,7 +175,9 @@ img.photoprev{max-width:100%;border-radius:12px;margin-top:8px}
       </div>
       <div class="legend" id="mapLegend"></div>
       <label class="checkline"><input type="checkbox" id="mapBlockGrid" checked> Garis blok 5×5</label>
-      <h3>Latar Peta</h3>
+      <div class="foldsection" data-fold="background">
+      <button type="button" class="foldtoggle" data-fold-toggle="background" aria-expanded="true"><span class="foldtitle">Latar Peta</span><span class="foldsummary" id="bgFoldSummary"></span><span class="foldarrow">▾</span></button>
+      <div class="foldbody">
       <label>Sumber latar</label>
       <select id="bgMode">
         <option value="none">Tanpa latar</option>
@@ -184,6 +201,11 @@ img.photoprev{max-width:100%;border-radius:12px;margin-top:8px}
           <button class="danger" id="btnBgDelete">Hapus Gambar</button>
         </div>
       </div>
+      </div>
+      </div>
+      <div class="foldsection" data-fold="size">
+      <button type="button" class="foldtoggle" data-fold-toggle="size" aria-expanded="true"><span class="foldtitle">Ukuran &amp; jarak tanam</span><span class="foldsummary" id="sizeFoldSummary"></span><span class="foldarrow">▾</span></button>
+      <div class="foldbody">
       <h3>Ukuran petak</h3>
       <div id="resizeBox"></div>
       <h3>Jarak tanam</h3>
@@ -193,6 +215,8 @@ img.photoprev{max-width:100%;border-radius:12px;margin-top:8px}
         <div><label>Offset tepi (m)</label><input id="edgeOffset" type="number" step="0.1" min="0"></div>
       </div>
       <div class="row" style="margin-top:10px"><button id="btnSpacing">Terapkan Jarak</button></div>
+      </div>
+      </div>
     </div>
   </section>
 
@@ -732,7 +756,7 @@ function logBackup_(date, editor, data, url) {
       <div class="row" style="margin-top:8px">
         <button class="secondary" id="btnClearPhotos">Hapus Foto Titik</button>
       </div>
-      <div class="smalltxt" style="margin-top:10px">Petak Tanam Hakim v1.0.16</div>
+      <div class="smalltxt" style="margin-top:10px">Petak Tanam Hakim v1.0.17</div>
     </div>
   </section>
 </main>
@@ -1818,12 +1842,43 @@ $('gateSubmit').addEventListener('click', submitUserGate);
 $('gateSkip').addEventListener('click', skipUserGate);
 $('gateName').addEventListener('keydown', function (e) { if (e.key === 'Enter') submitUserGate(); });
 
+
+/* ---------- kartu/bagian yang bisa dilipat (tersimpan di perangkat) ---------- */
+var FOLD_LS = 'pth-fold-v1';
+function loadFoldState() {
+  try { var v = JSON.parse(localStorage.getItem(FOLD_LS) || '{}'); return v && typeof v === 'object' ? v : {}; }
+  catch (e) { return {}; }
+}
+function applyFoldState() {
+  var folded = loadFoldState();
+  Array.prototype.forEach.call(document.querySelectorAll('[data-fold]'), function (box) {
+    var isFolded = !!folded[box.dataset.fold];
+    box.classList.toggle('folded', isFolded);
+    var btn = box.querySelector('[data-fold-toggle]');
+    if (btn) btn.setAttribute('aria-expanded', isFolded ? 'false' : 'true');
+  });
+}
+function initFoldCards() {
+  applyFoldState();
+  Array.prototype.forEach.call(document.querySelectorAll('[data-fold-toggle]'), function (btn) {
+    btn.onclick = function () {
+      var key = btn.dataset.foldToggle, folded = loadFoldState();
+      folded[key] = !folded[key];
+      try { localStorage.setItem(FOLD_LS, JSON.stringify(folded)); } catch (e) {}
+      applyFoldState();
+      if (key === 'summary') setTimeout(renderMap, 30);
+    };
+  });
+}
+
 /* ---------- ringkasan ---------- */
 function renderSummary() {
   if (document.getElementById('recapBody')) renderRecap();
   var p = P(), st = C.stats(p), c = st.counts;
   $('headerProject').textContent = p.name + (p.location ? ' • ' + p.location : '') +
     ' • 🌱 ' + st.progressPct + '%' + (c.dead ? ' • sulam ' + c.dead : '') + (c.wrong ? ' • salah tanam ' + c.wrong : '');
+  if ($('summaryFoldSummary')) $('summaryFoldSummary').textContent =
+    p.cols + '×' + p.rows + ' • ' + fmt(st.widthM) + '×' + fmt(st.heightM) + ' m • ' + st.progressPct + '%';
   $('summaryStats').innerHTML =
     stat(p.cols + '×' + p.rows, 'kolom × baris') +
     stat(fmt(st.widthM) + '×' + fmt(st.heightM) + ' m', 'ukuran petak') +
@@ -2143,6 +2198,9 @@ function renderBackgroundControls() {
   $('bgRotationVal').textContent = Math.round(bg.rotation || 0) + '°';
   $('bgOpacity').value = Math.round((bg.opacity == null ? 0.85 : bg.opacity) * 100);
   $('bgOpacityVal').textContent = $('bgOpacity').value + '%';
+  if ($('bgFoldSummary')) $('bgFoldSummary').textContent =
+    bg.mode === 'image' ? 'Gambar sendiri • ' + scalePct + '%' + (bg.locked ? ' • terkunci' : '')
+    : bg.mode === 'satellite' ? 'Satelit' : 'Tanpa latar';
   var sat = $('satEnabled'); if (sat) sat.checked = bg.mode === 'satellite';
 }
 function processBackgroundFile(file) {
@@ -2442,6 +2500,9 @@ function renderResize() {
     };
   });
   $('spacingX').value = p.spacingX; $('spacingY').value = p.spacingY; $('edgeOffset').value = p.edgeOffset;
+  if ($('sizeFoldSummary')) { var st2 = C.stats(p);
+    $('sizeFoldSummary').textContent = fmt(st2.widthM) + '×' + fmt(st2.heightM) +
+      ' m • ' + fmt(p.spacingX, 1) + '×' + fmt(p.spacingY, 1) + ' m'; }
 }
 
 /* ---------- proyek ---------- */
@@ -4203,6 +4264,7 @@ function bindSync() {
 window.PTHTest = { makeExport: makeExport, renderExportCanvas: renderExportCanvas, buildPdf: buildPdf, renderRecapCanvas: renderRecapCanvas, renderTotalRecapCanvas: renderTotalRecapCanvas, renderRecap: renderRecap };
 /* ---------- mulai ---------- */
 showUserGateIfNeeded();
+initFoldCards();
 initMapEvents();
 bind();
 bindSync();

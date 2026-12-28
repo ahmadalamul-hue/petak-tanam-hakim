@@ -127,6 +127,7 @@ img.photoprev{max-width:100%;border-radius:12px;margin-top:8px}
     <label>Nama pengguna</label>
     <input id="gateName" autocomplete="name">
     <button id="gateSubmit">Masuk</button>
+    <button id="gateSkip" class="secondary">Lewati</button>
   </div>
 </div>
 
@@ -433,6 +434,7 @@ img.photoprev{max-width:100%;border-radius:12px;margin-top:8px}
 var SYNC_TOKEN = &#x27;GANTI-TOKEN-RAHASIA&#x27;;
 var FOLDER_NAME = &#x27;Data penanaman&#x27;;
 var FILE_NAME = &#x27;petak-tanam-hakim-sync.json&#x27;;
+var SHEET_NAME = &#x27;Petak Tanam Hakim — Data Pengeditan&#x27;;
 
 function doGet(e) {
   var p = (e &amp;&amp; e.parameter) || {};
@@ -468,8 +470,9 @@ function doPost(e) {
       // Cadangan harian pertama hari itu TIDAK boleh ditimpa perangkat lain;
       // itulah gunanya cadangan terpisah bila data utama tertabrak.
       if (existing) return json_({ ok: true, backup: name, kept: true });
-      folder_().createFile(name, JSON.stringify(body.data), &#x27;application/json&#x27;);
+      var created = folder_().createFile(name, JSON.stringify(body.data), &#x27;application/json&#x27;);
       pruneDailyBackups_(30);
+      logBackup_(date, editorOf_(body), body.data, created.getUrl());
       return json_({ ok: true, backup: name });
     } finally { lockB.releaseLock(); }
   }
@@ -492,6 +495,7 @@ function doPost(e) {
       data: body.data
     };
     writeEnvelope_(next);
+    logSync_(next.editor, body.data);
     return json_({ ok: true, version: next.version, updatedAt: next.updatedAt });
   } finally {
     lock.releaseLock();
@@ -562,6 +566,107 @@ function pruneDailyBackups_(keep) {
     while (it.hasNext()) it.next().setTrashed(true);
   }
 }
+
+/* ---------- pencatatan spreadsheet data pengeditan ----------
+   Kegagalan menulis spreadsheet tidak boleh menggagalkan sinkron/cadangan,
+   jadi semua pencatatan dibungkus try/catch. */
+
+function editorOf_(body) {
+  return String(body.editor || (body.data &amp;&amp; body.data.exported_by) || &#x27;&#x27;);
+}
+
+function summaryOf_(data) {
+  var st = (data &amp;&amp; data.state) || {};
+  var projects = st.projects || [];
+  var p = null;
+  for (var i = 0; i &lt; projects.length; i++)
+    if (projects[i].id === st.activeId) p = projects[i];
+  if (!p) p = projects[0];
+  if (!p) return null;
+  var sudah = 0, salah = 0, mati = 0, belum = 0;
+  var cells = p.cells || [];
+  for (var j = 0; j &lt; cells.length; j++) {
+    var s = cells[j] &amp;&amp; cells[j].st;
+    if (s === &#x27;sudah&#x27;) sudah++;
+    else if (s === &#x27;salah&#x27;) salah++;
+    else if (s === &#x27;mati&#x27;) mati++;
+    else if (s === &#x27;belum&#x27;) belum++;
+  }
+  var total = sudah + salah + mati;
+  var luasM2 = total * (Number(p.spacingX) || 0) * (Number(p.spacingY) || 0);
+  return { total: total, sudah: sudah, salah: salah, mati: mati, belum: belum,
+           luasM2: luasM2, luasHa: luasM2 / 10000 };
+}
+
+function sheet_() {
+  var it = folder_().getFilesByName(SHEET_NAME);
+  while (it.hasNext()) {
+    var f = it.next();
+    if (f.getMimeType() === MimeType.GOOGLE_SHEETS)
+      return SpreadsheetApp.openById(f.getId());
+  }
+  return null;
+}
+
+function tab_(ss, title, headers) {
+  var sh = ss.getSheetByName(title);
+  if (!sh) {
+    sh = ss.insertSheet(title);
+    sh.appendRow(headers);
+    sh.getRange(1, 1, 1, headers.length).setFontWeight(&#x27;bold&#x27;);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function waktu_() {
+  return Utilities.formatDate(new Date(), &#x27;Asia/Makassar&#x27;, &#x27;yyyy-MM-dd HH:mm:ss&#x27;);
+}
+
+function luasText_(sum) {
+  var m2 = String(Math.round(sum.luasM2)).replace(/\B(?=(\d{3})+(?!\d))/g, &#x27;.&#x27;);
+  var ha = sum.luasHa.toFixed(2).replace(&#x27;.&#x27;, &#x27;,&#x27;);
+  return m2 + &#x27; m\u00B2 (&#x27; + ha + &#x27; ha)&#x27;;
+}
+
+function updateRingkasan_(ss, editor, sum) {
+  var sh = tab_(ss, &#x27;Ringkasan Terkini&#x27;, [&#x27;Keterangan&#x27;, &#x27;Nilai&#x27;]);
+  var labels = [&#x27;Pengubah Terakhir&#x27;, &#x27;Waktu&#x27;, &#x27;Total Tertanam&#x27;, &#x27;Luas Tertanam&#x27;,
+                &#x27;Sudah Benar&#x27;, &#x27;Salah Tanam&#x27;, &#x27;Mati/Sulam&#x27;, &#x27;Belum&#x27;];
+  var values = [editor, waktu_(), sum.total, luasText_(sum),
+                sum.sudah, sum.salah, sum.mati, sum.belum];
+  for (var i = 0; i &lt; labels.length; i++) {
+    sh.getRange(i + 2, 1).setValue(labels[i]);
+    sh.getRange(i + 2, 2).setValue(values[i]);
+  }
+}
+
+function logSync_(editor, data) {
+  try {
+    var sum = summaryOf_(data);
+    var ss = sheet_();
+    if (!sum || !ss) return;
+    tab_(ss, &#x27;Riwayat Perubahan&#x27;,
+         [&#x27;Waktu&#x27;, &#x27;Nama Pengguna&#x27;, &#x27;Total Tertanam&#x27;, &#x27;Sudah Benar&#x27;,
+          &#x27;Salah Tanam&#x27;, &#x27;Mati/Sulam&#x27;, &#x27;Belum&#x27;])
+      .appendRow([waktu_(), editor, sum.total, sum.sudah, sum.salah, sum.mati, sum.belum]);
+    updateRingkasan_(ss, editor, sum);
+  } catch (err) { /* pencatatan gagal: sinkron tetap berhasil */ }
+}
+
+function logBackup_(date, editor, data, url) {
+  try {
+    var sum = summaryOf_(data);
+    var ss = sheet_();
+    if (!sum || !ss) return;
+    tab_(ss, &#x27;Cadangan Harian&#x27;,
+         [&#x27;Tanggal&#x27;, &#x27;Nama Pengguna&#x27;, &#x27;Total Tertanam&#x27;, &#x27;Luas Tertanam (m\u00B2)&#x27;,
+          &#x27;Luas (ha)&#x27;, &#x27;Tautan Berkas&#x27;])
+      .appendRow([date, editor, sum.total, Math.round(sum.luasM2),
+                  Number(sum.luasHa.toFixed(4)), url]);
+    updateRingkasan_(ss, editor, sum);
+  } catch (err) { /* pencatatan gagal: cadangan tetap tersimpan */ }
+}
 </textarea>
         <div class="row" style="margin-top:8px">
           <button class="secondary" id="btnCopyCode" type="button">Salin Kode</button>
@@ -601,7 +706,7 @@ function pruneDailyBackups_(keep) {
       <div class="row" style="margin-top:8px">
         <button class="secondary" id="btnClearPhotos">Hapus Foto Titik</button>
       </div>
-      <div class="smalltxt" style="margin-top:10px">Petak Tanam Hakim v1.0.11</div>
+      <div class="smalltxt" style="margin-top:10px">Petak Tanam Hakim v1.0.12</div>
     </div>
   </section>
 </main>
@@ -1511,8 +1616,8 @@ function pruneDailyBackups_(keep) {
     return (list || []).slice().sort(function (a, b) { return a.name < b.name ? 1 : -1; }).slice(0, keep || 30);
   }
 
-  /* Nama pengguna wajib diisi sebelum masuk: kosong atau masih nilai
-     bawaan "Pengguna" berarti belum diisi. */
+  /* Nama pengguna belum diisi: kosong atau masih nilai bawaan
+     "Pengguna". Layar pengisiannya tampil sesudah logo, bisa dilewati. */
   function needsUserName(name) {
     var n = String(name == null ? '' : name).trim();
     return !n || n === 'Pengguna';
@@ -1611,12 +1716,12 @@ function modal(html) { $('modalBox').innerHTML = html; $('modalBack').classList.
 function closeModal() { $('modalBack').classList.remove('show'); }
 $('modalBack').addEventListener('click', function (e) { if (e.target === this) closeModal(); });
 window.onAndroidBack = function () {
-  if ($('userGate').classList.contains('show')) return true;
+  if ($('userGate').classList.contains('show')) { skipUserGate(); return true; }
   if ($('modalBack').classList.contains('show')) { closeModal(); return true; }
   return false;
 };
 
-/* ---------- gerbang nama pengguna ---------- */
+/* ---------- layar nama pengguna (tidak memblokir: bisa dilewati) ---------- */
 function showUserGateIfNeeded() {
   if (!C.needsUserName(state.settings.editor)) return;
   $('userGate').classList.add('show');
@@ -1631,7 +1736,12 @@ function submitUserGate() {
   $('userGate').classList.remove('show');
   toast('Selamat datang, ' + name);
 }
+function skipUserGate() {
+  if (!String(state.settings.editor || '').trim()) { state.settings.editor = 'Pengguna'; persistLocal(); }
+  $('userGate').classList.remove('show');
+}
 $('gateSubmit').addEventListener('click', submitUserGate);
+$('gateSkip').addEventListener('click', skipUserGate);
 $('gateName').addEventListener('keydown', function (e) { if (e.key === 'Enter') submitUserGate(); });
 
 /* ---------- ringkasan ---------- */
@@ -3817,9 +3927,9 @@ showUserGateIfNeeded();
 initMapEvents();
 bind();
 bindSync();
-if (state.settings.appVersionSeen !== '1.0.11') {
+if (state.settings.appVersionSeen !== '1.0.12') {
   snapshotBeforeRisky('migrasi');
-  state.settings.appVersionSeen = '1.0.11';
+  state.settings.appVersionSeen = '1.0.12';
   persistLocal();
 }
 ensureDailyBackup('harian');

@@ -2185,10 +2185,15 @@ function renderMap() {
   // nyaris tidak terlihat di layar sekecil itu.
   var dpr = Math.min(window.devicePixelRatio || 1, window.Android ? 2 : 1.25);
   var w = canvas.clientWidth, h = canvas.clientHeight;
-  if (canvas.width !== w * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
+  var cw = Math.round(w * dpr), ch = Math.round(h * dpr);
+  if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#e9efdc'; ctx.fillRect(0, 0, w, h);
-  drawPlot(ctx, P(), view.ox, view.oy, view.scale, {});
+  // Hanya gambar sel yang terlihat di layar.
+  var p = P(), s = view.scale;
+  var c0 = Math.max(0, Math.floor(-view.ox / s)), c1 = Math.min(p.cols, Math.ceil((w - view.ox) / s));
+  var r0 = Math.max(0, Math.floor(-view.oy / s)), r1 = Math.min(p.rows, Math.ceil((h - view.oy) / s));
+  drawPlot(ctx, p, view.ox + c0 * s, view.oy + r0 * s, s, { r0: r0, c0: c0, r1: r1, c1: c1 });
 }
 
 /* ---------- latar gambar sendiri ---------- */
@@ -4022,6 +4027,7 @@ function uploadDailyToDrive(data, dateStr) {
     .catch(function () { return false; });
 }
 function maybeUploadDailyBackup() {
+  if (!window.Android) return; // cadangan harian Drive cukup dari Android
   if (!syncOkOnce || !syncConfigured() || !navigator.onLine) return;
   var dateStr = C.dateKey(new Date());
   if (dailyDriveDate === dateStr) return;
@@ -4332,8 +4338,10 @@ if (state.settings.appVersionSeen !== '1.0.12') {
   state.settings.appVersionSeen = '1.0.12';
   persistLocal();
 }
-ensureDailyBackup('harian');
-setInterval(function () { ensureDailyBackup('harian'); }, 3600000);
+if (window.Android) {
+  ensureDailyBackup('harian');
+  setInterval(function () { ensureDailyBackup('harian'); }, 3600000);
+}
 $('pdfOptions').style.display = 'none';
 renderAll();
 fitView();

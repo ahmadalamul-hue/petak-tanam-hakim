@@ -1749,6 +1749,27 @@ var C = window.PTHCore;
 var $ = function (id) { return document.getElementById(id); };
 var LS_KEY = 'pth-state-v1';
 
+/* Pemulihan iPhone: ?reset=1 membuang salinan lokal yang membengkak
+   (state + cadangan lama berisi gambar latar besar) sebelum aplikasi
+   jalan, tetapi mempertahankan alamat/token sinkron dan nama pengguna.
+   Data petak ditarik ulang dari Drive pada sinkron pertama. */
+if (/[?&]reset=1/.test(location.search)) {
+  try {
+    var oldState = JSON.parse(localStorage.getItem(LS_KEY) || 'null');
+    var keep = (oldState && oldState.settings) || {};
+    localStorage.removeItem('pth-daily-backups-v1');
+    localStorage.setItem(LS_KEY, JSON.stringify({
+      projects: [C.makeProject({ name: 'Petak Baru', rows: 10, cols: 10 })],
+      activeId: null, templates: [],
+      settings: { editor: keep.editor || 'Pengguna', textSize: 16, autoBackup: true,
+        lastBackupAt: 0, showBlockGrid: true, syncUrl: keep.syncUrl || '',
+        syncToken: keep.syncToken || '', syncBaseVersion: 0, syncDirty: false,
+        syncLastAt: 0, syncStatus: '' }
+    }));
+  } catch (e) {}
+  try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+}
+
 var state = load() || {
   projects: [C.makeProject({ name: 'Petak Baru', rows: 10, cols: 10 })],
   activeId: null, templates: [],

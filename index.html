@@ -2104,10 +2104,15 @@ function drawPlot(g, p, ox, oy, cell, opts) {
         : visual.tone === 'aktual' ? darken(speciesColor, 8)
         : visual.tone === 'pudar' ? fadeColor(speciesColor)
         : darken(speciesColor, 14);
-      var grad = g.createRadialGradient(cx - rad * 0.35, cy - rad * 0.4, rad * 0.15, cx, cy, rad);
-      grad.addColorStop(0, lighten(base, 38)); grad.addColorStop(0.55, base); grad.addColorStop(1, darken(base, 30));
-      g.beginPath(); g.arc(cx, cy + rad * 0.08, rad, 0, 7); g.fillStyle = 'rgba(0,0,0,.22)'; g.fill();
-      g.beginPath(); g.arc(cx, cy, rad, 0, 7); g.fillStyle = grad; g.fill();
+      if (window.Android || opts.exportMode) {
+        var grad = g.createRadialGradient(cx - rad * 0.35, cy - rad * 0.4, rad * 0.15, cx, cy, rad);
+        grad.addColorStop(0, lighten(base, 38)); grad.addColorStop(0.55, base); grad.addColorStop(1, darken(base, 30));
+        g.beginPath(); g.arc(cx, cy + rad * 0.08, rad, 0, 7); g.fillStyle = 'rgba(0,0,0,.22)'; g.fill();
+        g.beginPath(); g.arc(cx, cy, rad, 0, 7); g.fillStyle = grad; g.fill();
+      } else {
+        // Web/iPhone: isi datar tanpa gradien/bayangan per titik.
+        g.beginPath(); g.arc(cx, cy, rad, 0, 7); g.fillStyle = base; g.fill();
+      }
       // Penanda status: belum = outline PUTIH, sudah = outline HIJAU,
       // mati/sulam = outline HITAM, salah tanam = outline MERAH paling tebal.
       if (cellObj.st === 'salah') {
@@ -2178,7 +2183,7 @@ function renderMap() {
   // Batasi DPR 2: di iPhone DPR 3 membuat canvas 2,25x lebih besar dan
   // render 2.025 titik bergradien jadi berat di WebKit; beda visualnya
   // nyaris tidak terlihat di layar sekecil itu.
-  var dpr = Math.min(window.devicePixelRatio || 1, window.Android ? 2 : 1.5);
+  var dpr = Math.min(window.devicePixelRatio || 1, window.Android ? 2 : 1.25);
   var w = canvas.clientWidth, h = canvas.clientHeight;
   if (canvas.width !== w * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -3542,8 +3547,15 @@ function renderSettings() {
 /* ---------- render semua ---------- */
 function renderAll() {
   renderSummary(); renderTools(); renderMap(); renderResize();
+  renderBackgroundControls();
+  if (!window.Android) {
+    // Web/iPhone: tab lain dirender saat dibuka saja. Merender semua tab
+    // sekaligus sesudah sinkron membuat WebKit kehabisan memori dan crash.
+    renderSettings();
+    return;
+  }
   renderProjects(); renderFormula(); renderSpecies(); renderField(); renderRecap();
-  renderGps(); renderSettings(); renderBackgroundControls();
+  renderGps(); renderSettings();
 }
 function switchTab(name) {
   Array.prototype.forEach.call(document.querySelectorAll('.tabpage'), function (s) {
@@ -3553,8 +3565,12 @@ function switchTab(name) {
     b.classList.toggle('active', b.dataset.tab === name);
   });
   if (name === 'peta') { tool = 'geser'; renderTools(); setTimeout(renderMap, 30); }
+  if (name === 'lapangan') renderField();
   if (name === 'rekap') renderRecap();
-  if (name === 'lainnya') renderDailyBackups(true);
+  if (name === 'proyek') renderProjects();
+  if (name === 'rumus') renderFormula();
+  if (name === 'jenis') renderSpecies();
+  if (name === 'lainnya') { renderGps(); renderSettings(); renderDailyBackups(true); }
   window.scrollTo(0, 0);
 }
 
@@ -4013,6 +4029,7 @@ function maybeUploadDailyBackup() {
   uploadDailyToDrive(snapshotData('harian', dateStr), dateStr);
 }
 function snapshotBeforeRisky(label) {
+  if (!window.Android && label === 'sinkron') return ''; // salinan penuh ada di Drive
   var stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   var name = 'petak-tanam-hakim-cadangan-sebelum-' + label + '-' + stamp + '.json';
   var data = snapshotData('sebelum-' + label, C.dateKey(new Date()));
@@ -4263,7 +4280,7 @@ function syncNow(manual) {
     syncBusy = false; renderSync();
     // Cadangan harian ke Drive sesudah tarik sinkron pertama berhasil,
     // bukan saat aplikasi baru dibuka.
-    if (syncSucceeded) { syncOkOnce = true; maybeUploadDailyBackup(); }
+    if (syncSucceeded) { syncOkOnce = true; setTimeout(maybeUploadDailyBackup, window.Android ? 0 : 30000); }
   });
 }
 function scheduleSyncPush() {

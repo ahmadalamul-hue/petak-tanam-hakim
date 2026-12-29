@@ -1791,9 +1791,23 @@ function save(touch) {
   scheduleAutoBackup();
   if (!applyingSync && !syncMetaSave) { state.settings.syncDirty = true; scheduleSyncPush(); }
 }
+/* Salinan undo/redo tanpa gambar latar: gambar data-URL ratusan KB yang
+   ikut tersalin di tiap langkah membuat memori WebKit iPhone habis dan
+   halamannya crash. Latar yang sedang aktif dipasang lagi saat restore. */
+function undoSnapshot() {
+  var p = JSON.parse(JSON.stringify(P()));
+  if (p.background) p.background.image = '';
+  return JSON.stringify(p);
+}
+function restoreUndoSnapshot(text) {
+  var prev = JSON.parse(text), cur = P();
+  if (prev.background && !prev.background.image && cur && cur.background)
+    prev.background = JSON.parse(JSON.stringify(cur.background));
+  return prev;
+}
 function pushUndo() {
-  undoStack.push(JSON.stringify(P()));
-  if (undoStack.length > 40) undoStack.shift();
+  undoStack.push(undoSnapshot());
+  if (undoStack.length > 25) undoStack.shift();
   redoStack = [];
 }
 function toast(msg) {
@@ -2143,7 +2157,7 @@ function renderMap() {
   // Batasi DPR 2: di iPhone DPR 3 membuat canvas 2,25x lebih besar dan
   // render 2.025 titik bergradien jadi berat di WebKit; beda visualnya
   // nyaris tidak terlihat di layar sekecil itu.
-  var dpr = Math.min(window.devicePixelRatio || 1, 2);
+  var dpr = Math.min(window.devicePixelRatio || 1, window.Android ? 2 : 1.5);
   var w = canvas.clientWidth, h = canvas.clientHeight;
   if (canvas.width !== w * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2209,7 +2223,7 @@ function processBackgroundFile(file) {
   var url = URL.createObjectURL(file), img = new Image();
   img.onload = function () {
     URL.revokeObjectURL(url);
-    var maxSide = 2048;
+    var maxSide = 1280;
     var scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
     var dataUrl = '';
     for (var attempt = 0; attempt < 6; attempt++) {
@@ -2218,10 +2232,10 @@ function processBackgroundFile(file) {
       cv.height = Math.max(1, Math.round(img.naturalHeight * scale));
       cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
       dataUrl = cv.toDataURL('image/jpeg', [0.82, 0.72, 0.62, 0.52, 0.45, 0.4][attempt]);
-      if (dataUrl.length <= 1800000) break;
+      if (dataUrl.length <= 700000) break;
       scale *= 0.75;
     }
-    if (dataUrl.length > 2400000) { toast('Gambar terlalu besar'); return; }
+    if (dataUrl.length > 900000) { toast('Gambar terlalu besar'); return; }
     var p = P(), bg = bgOf(p);
     var aspect = img.naturalWidth / img.naturalHeight;
     bg.image = dataUrl; bg.w = Math.round(img.naturalWidth * scale); bg.h = Math.round(img.naturalHeight * scale);
@@ -3577,15 +3591,15 @@ function bind() {
   });
   $('btnUndo').onclick = function () {
     if (!undoStack.length) { toast('Tidak ada riwayat'); return; }
-    redoStack.push(JSON.stringify(P()));
-    var prev = JSON.parse(undoStack.pop());
+    redoStack.push(undoSnapshot());
+    var prev = restoreUndoSnapshot(undoStack.pop());
     state.projects = state.projects.map(function (p) { return p.id === prev.id ? prev : p; });
     save(false); renderAll(); toast('Diurungkan');
   };
   $('btnRedo').onclick = function () {
     if (!redoStack.length) { toast('Tidak ada riwayat'); return; }
-    undoStack.push(JSON.stringify(P()));
-    var next = JSON.parse(redoStack.pop());
+    undoStack.push(undoSnapshot());
+    var next = restoreUndoSnapshot(redoStack.pop());
     state.projects = state.projects.map(function (p) { return p.id === next.id ? next : p; });
     save(false); renderAll(); toast('Diulangi');
   };
@@ -3869,7 +3883,7 @@ function snapshotData(reason, dateStr) {
    di-stringify ulang pada tiap render/sinkron, sampai Safari macet
    beberapa detik sesudah aplikasi dibuka. Cadangan jangka panjang tetap
    di Drive (cadangan harian terunggah), salinan lokal cukup yang terbaru. */
-var WEB_DAILY_MAX = 4, WEB_DAILY_MAX_CHARS = 1200000;
+var WEB_DAILY_MAX = 2, WEB_DAILY_MAX_CHARS = 700000;
 var webDailyCache = null;
 function pruneWebDaily(list) {
   list = C.pruneBackupList(list, WEB_DAILY_MAX);
@@ -3895,9 +3909,16 @@ function webDailyList() {
   return webDailyCache;
 }
 function writeDailyLocal(name, data) {
-  var text = JSON.stringify(data);
   if (window.Android && Android.writeDailyBackup)
-    return Android.writeDailyBackup(name, b64encode(text));
+    return Android.writeDailyBackup(name, b64encode(JSON.stringify(data)));
+  // Web/iPhone: salinan lokal tanpa gambar latar (salinan penuh tetap di
+  // Drive). Gambar ratusan KB di tiap cadangan membuat localStorage dan
+  // memori WebKit cepat penuh sampai halaman crash.
+  data = JSON.parse(JSON.stringify(data));
+  (data.state.projects || []).forEach(function (pr) {
+    if (pr.background) pr.background.image = '';
+  });
+  var text = JSON.stringify(data);
   var list = webDailyList().filter(function (x) { return x.name !== name; });
   list.unshift({ name: name, size: text.length, modified: Date.now(),
               planted: data.snapshot.planted, date: data.snapshot.date, data: data });

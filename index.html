@@ -1693,6 +1693,9 @@ function logBackup_(date, editor, data, url) {
   }
   /* Keputusan sinkron: base = versi server terakhir yang diketahui lokal. */
   function syncDecision(baseVersion, dirty, remoteVersion) {
+    // Perangkat baru/reset (belum pernah sinkron): selalu tarik dulu,
+    // jangan pernah menimpa data Drive dengan petak kosong bawaan.
+    if (!baseVersion && remoteVersion) return 'pull';
     if (remoteVersion == null) return dirty ? 'push' : 'none';
     if (remoteVersion === baseVersion) return dirty ? 'push' : 'none';
     if (remoteVersion > baseVersion) return dirty ? 'conflict' : 'pull';
@@ -1810,7 +1813,7 @@ function save(touch) {
     catch (e) { toast('Penyimpanan penuh: ' + e.message); }
   }, 150);
   scheduleAutoBackup();
-  if (!applyingSync && !syncMetaSave) { state.settings.syncDirty = true; scheduleSyncPush(); }
+  if (!applyingSync && !syncMetaSave && state.settings.syncBaseVersion) { state.settings.syncDirty = true; scheduleSyncPush(); }
 }
 /* Salinan undo/redo tanpa gambar latar: gambar data-URL ratusan KB yang
    ikut tersalin di tiap langkah membuat memori WebKit iPhone habis dan
